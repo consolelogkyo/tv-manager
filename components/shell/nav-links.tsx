@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { AppWindow, Coins, House, Users, Wallet } from "lucide-react";
+import { AppWindow, Coins, House, MessageCircle, Users, Wallet } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const ITEMS = [
@@ -11,6 +11,7 @@ const ITEMS = [
   { href: "/financeiro", label: "Financeiro", icon: Wallet, adminOnly: true },
   { href: "/creditos", label: "Créditos", icon: Coins, adminOnly: true },
   { href: "/apps", label: "Apps", icon: AppWindow, adminOnly: false },
+  { href: "/bot", label: "Bot", icon: MessageCircle, adminOnly: true },
 ] as const;
 
 function useItems(isAdmin: boolean) {

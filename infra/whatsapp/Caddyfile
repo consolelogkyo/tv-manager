@@ -1,0 +1,10 @@
+# HTTPS automático (Let's Encrypt) para a Evolution API.
+# O painel /manager NÃO fica aberto na internet: use o túnel SSH (README.md, passo 6).
+{$DOMAIN} {
+	encode gzip
+
+	@manager path /manager /manager/*
+	respond @manager "Not found" 404
+
+	reverse_proxy evolution:8080
+}

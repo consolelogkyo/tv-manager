@@ -1,0 +1,59 @@
+# Evolution API (WhatsApp) na VM e2-micro do Google Cloud.
+# Passo a passo: infra/whatsapp/README.md. O .env real fica SÓ na VM (chmod 600).
+#
+# Memória (1 GB de RAM + 2 GB de swap): Evolution ~300 MB, Postgres ~60 MB,
+# Redis ~10 MB, Caddy ~20 MB. Os limites abaixo evitam que um serviço derrube os outros.
+
+services:
+  evolution:
+    image: evoapicloud/evolution-api:v2.3.8 # versão fixa: atualizar de propósito, nunca "latest"
+    restart: unless-stopped
+    env_file: .env
+    depends_on: [postgres, redis]
+    ports:
+      - "127.0.0.1:8080:8080" # só para túnel SSH (painel /manager); a internet entra pelo Caddy
+    volumes:
+      - evolution_instances:/evolution/instances
+    mem_limit: 600m
+    logging: { driver: json-file, options: { max-size: "5m", max-file: "2" } }
+
+  postgres:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: evolution
+      POSTGRES_DB: evolution
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+    command: ["postgres", "-c", "shared_buffers=32MB", "-c", "max_connections=30", "-c", "work_mem=2MB", "-c", "maintenance_work_mem=16MB"]
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    mem_limit: 200m
+    logging: { driver: json-file, options: { max-size: "5m", max-file: "2" } }
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--maxmemory", "32mb", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no"]
+    mem_limit: 64m
+    logging: { driver: json-file, options: { max-size: "2m", max-file: "2" } }
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?defina DOMAIN no .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    mem_limit: 64m
+    logging: { driver: json-file, options: { max-size: "2m", max-file: "2" } }
+
+volumes:
+  evolution_instances:
+  postgres_data:
+  caddy_data:
+  caddy_config:
