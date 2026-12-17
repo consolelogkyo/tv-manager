@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { AlertCircle, Eye, EyeOff, Loader2, Lock, LogIn, Mail } from "lucide-react";
+import { AlertCircle, ArrowRight, Eye, EyeOff, Loader2, Lock, Mail } from "lucide-react";
 import { signIn, type SignInState } from "@/app/actions/auth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,20 +27,20 @@ export function LoginForm() {
       <div className="space-y-2">
         <Label htmlFor="login-email">E-mail</Label>
         <div className="relative">
-          <Mail className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Mail className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-subtle-foreground" />
           <Input
             id="login-email"
             name="email"
             type="email"
             inputMode="email"
             autoComplete="username"
-            placeholder="voce@exemplo.com"
+            placeholder="voce@email.com"
             defaultValue={state?.email ?? ""}
             required
             maxLength={254}
             disabled={pending}
             aria-invalid={Boolean(state?.error)}
-            className="pl-9"
+            className="h-11 rounded-xl bg-black/20 pl-10"
           />
         </div>
       </div>
@@ -48,7 +48,7 @@ export function LoginForm() {
       <div className="space-y-2">
         <Label htmlFor="login-password">Senha</Label>
         <div className="relative">
-          <Lock className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Lock className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-subtle-foreground" />
           <Input
             id="login-password"
             name="password"
@@ -59,7 +59,7 @@ export function LoginForm() {
             maxLength={128}
             disabled={pending}
             aria-invalid={Boolean(state?.error)}
-            className="px-9"
+            className="h-11 rounded-xl bg-black/20 px-10"
           />
           <button
             type="button"
@@ -73,14 +73,14 @@ export function LoginForm() {
         </div>
       </div>
 
-      <Button id="login-submit" type="submit" size="lg" className="w-full" disabled={pending}>
+      <Button id="login-submit" type="submit" size="lg" className="group h-11 w-full rounded-xl text-[15px]" disabled={pending}>
         {pending ? (
           <>
             <Loader2 className="animate-spin" /> Entrando
           </>
         ) : (
           <>
-            <LogIn /> Entrar
+            Entrar <ArrowRight className="transition-transform group-hover:translate-x-0.5" />
           </>
         )}
       </Button>

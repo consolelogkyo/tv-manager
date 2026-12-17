@@ -6,7 +6,8 @@ const currencyFormatter = new Intl.NumberFormat("pt-BR", {
 });
 
 export function formatCurrency(value: number): string {
-  return currencyFormatter.format(Number.isFinite(value) ? value : 0);
+  // `|| 0` também elimina o "-0" (evita "-R$ 0,00").
+  return currencyFormatter.format(Number.isFinite(value) ? value || 0 : 0);
 }
 
 export function onlyDigits(value: string): string {
@@ -121,4 +122,9 @@ export function buildRecoveryWhatsAppLink(params: { phone: string; name: string 
   const firstName = firstNameOf(params.name);
   const message = `Oi ${firstName}, tudo bem? Sentimos sua falta por aqui! 📺 Se quiser voltar a assistir, consigo reativar sua assinatura agora mesmo — é só me responder.`;
   return `https://wa.me/${withCountry}?text=${encodeURIComponent(message)}`;
+}
+
+/** "1 crédito" / "3 créditos": número + palavra no singular ou plural. */
+export function plural(n: number, one: string, many: string): string {
+  return `${n.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} ${Math.abs(n) === 1 ? one : many}`;
 }

@@ -1,28 +1,23 @@
 import type { Customer, UserRole } from "@/lib/types";
 
-/**
- * Regras de negócio de valores/comissão — fonte única usada pela tabela,
- * pelos cards mobile, pelos KPIs e pelo Livro-Razão (`billing_events`).
- */
+/** Regras de negócio fixas — fonte única para telas, cálculos e validações. */
 
-/** Comissão fixa do revendedor por cliente ativo (R$). */
+/** Comissão do revendedor por mês de serviço (R$). Mesma regra usada no banco. */
 export const RESELLER_COMMISSION = 10;
 
-/** Valor padrão sugerido quando o revendedor cadastra um novo cliente (R$). */
+/** Valor padrão sugerido quando o revendedor cadastra um cliente (R$). */
 export const RESELLER_DEFAULT_PLAN_VALUE = 35;
 
-/** Limite superior de `numeric(10, 2)`. */
-export const MAX_PLAN_VALUE = 99_999_999.99;
+export const MAX_PLAN_VALUE = 100_000;
 
-/** Faixa aceita para o custo de 1 crédito de painel (R$). */
-export const MIN_CREDIT_UNIT_COST = 0;
-export const MAX_CREDIT_UNIT_COST = 1000;
-
-/** Número de sócios que dividem o lucro líquido. */
+/** Número de sócios que dividem o lucro. */
 export const PARTNERS_COUNT = 2;
 
-/** Dias de tolerância após o vencimento antes de o cliente contar como churn. */
+/** Dias de tolerância após o vencimento antes de o cliente contar como perdido. */
 export const CHURN_GRACE_DAYS = 7;
+
+/** Janela de alerta para "renovar no painel" e faturas a pagar. */
+export const ALERT_WINDOW_DAYS = 3;
 
 export const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -34,21 +29,19 @@ export type RenewMonths = (typeof RENEW_MONTH_OPTIONS)[number];
 export const RENEW_SCREEN_OPTIONS = [1, 2, 3] as const;
 export type RenewScreens = (typeof RENEW_SCREEN_OPTIONS)[number];
 
-export const RENEW_PERIOD_META: Record<RenewMonths, { label: string; short: string; days: number }> = {
-  1: { label: "1 mês (Mensal)", short: "1 mês", days: 30 },
-  2: { label: "60 dias (Bimestral)", short: "60 dias", days: 60 },
-  3: { label: "3 meses (Trimestral)", short: "3 meses", days: 90 },
-  6: { label: "6 meses (Semestral)", short: "6 meses", days: 180 },
-  12: { label: "12 meses (Anual)", short: "12 meses", days: 365 },
+export const RENEW_PERIOD_META: Record<RenewMonths, { label: string; short: string }> = {
+  1: { label: "Mensal", short: "1 mês" },
+  2: { label: "Bimestral", short: "2 meses" },
+  3: { label: "Trimestral", short: "3 meses" },
+  6: { label: "Semestral", short: "6 meses" },
+  12: { label: "Anual", short: "12 meses" },
 };
 
-/**
- * Tabela padrão de preços (R$) por período (meses) e quantidade de telas.
- * - Mensal (1m): 1 tela R$ 30 · 2 telas R$ 50 · 3 telas R$ 60
- * - Trimestral (3m): 1 tela R$ 80 · 2 telas R$ 140 · 3 telas R$ 150
- * - 60 dias (2m): 2× mensal · Semestral (6m): 2× trimestral · Anual (12m): 4× trimestral
- * Todos os valores são apenas sugestões iniciais e podem ser editados livremente na renovação.
- */
+export function isRenewMonths(value: number): value is RenewMonths {
+  return (RENEW_MONTH_OPTIONS as readonly number[]).includes(value);
+}
+
+/** Tabela de preços sugeridos (R$) por período e telas — sempre editável. */
 export const DEFAULT_RENEW_PRICES: Record<RenewMonths, Record<RenewScreens, number>> = {
   1: { 1: 30, 2: 50, 3: 60 },
   2: { 1: 60, 2: 100, 3: 120 },
@@ -61,62 +54,29 @@ export function getSuggestedRenewPrice(months: RenewMonths, screens: RenewScreen
   return DEFAULT_RENEW_PRICES[months][screens];
 }
 
-/**
- * Por padrão (ex.: painel Next), até 3 telas do mesmo cliente consomem apenas
- * 1 crédito por mês de renovação. O admin pode alterar esse número no modal.
- */
-export function getDefaultCreditsUsed(months: RenewMonths): number {
-  return months;
+/** Créditos necessários por mês para N telas num painel (ex.: Next = 3 telas por crédito). */
+export function creditsPerMonth(screens: number, screensPerCredit: number): number {
+  return Math.max(1, Math.ceil(Math.max(1, screens) / Math.max(1, screensPerCredit)));
 }
 
-type ValueFields = Pick<Customer, "plan_value" | "is_reseller" | "is_internal" | "panel_id">;
+/* --------------------------------------------------------- Clientes --- */
 
-/** Lançamento legado de custo interno (valor negativo, antes do campo `is_internal`). */
-export function isLegacyInternalCost(customer: Pick<Customer, "plan_value">): boolean {
-  return customer.plan_value < 0;
-}
-
-/** Uso interno / casa: o novo campo `is_internal` ou o legado de valor negativo. */
+/** Família / uso próprio (inclui o legado de valor negativo). */
 export function isInternalCustomer(customer: Pick<Customer, "plan_value" | "is_internal">): boolean {
-  return customer.is_internal || isLegacyInternalCost(customer);
+  return customer.is_internal || customer.plan_value < 0;
 }
 
-export function isCanceled(customer: Pick<Customer, "canceled_at">): boolean {
-  return Boolean(customer.canceled_at);
+/** Valor mensal líquido para a casa (MRR): plano ÷ meses − comissão mensal do revendedor. */
+export function monthlyNetValue(customer: Pick<Customer, "plan_value" | "plan_months" | "is_internal" | "is_reseller">): number {
+  if (isInternalCustomer(customer)) return 0;
+  const monthly = customer.plan_value / Math.max(1, customer.plan_months);
+  return round2(Math.max(0, monthly - (customer.is_reseller ? RESELLER_COMMISSION : 0)));
 }
 
-/**
- * Valor líquido para a casa (visão admin):
- * - pagante: valor − comissão do revendedor (se houver);
- * - uso interno (`is_internal`): R$ 0 — o custo real vem do crédito do painel;
- * - legado negativo: mantém o valor negativo enquanto não houver painel
- *   vinculado; com painel, o custo já entra pelo crédito (evita desconto duplicado).
- */
-export function getNetValueForHouse(customer: ValueFields): number {
-  if (customer.is_internal) return 0;
-  if (isLegacyInternalCost(customer)) return customer.panel_id ? 0 : round2(customer.plan_value);
-  return round2(customer.plan_value - (customer.is_reseller ? RESELLER_COMMISSION : 0));
-}
-
-/**
- * Quanto um cliente ATIVO contribui para o KPI financeiro do usuário logado:
- * - reseller → comissão fixa de R$ 10,00 por cliente ativo;
- * - admin    → valor líquido para a casa.
- */
-export function getKpiContribution(customer: ValueFields, role: UserRole): number {
-  return role === "reseller" ? RESELLER_COMMISSION : getNetValueForHouse(customer);
-}
-
-/**
- * Valores lançados no Livro-Razão para uma assinatura/renovação.
- * Uso interno nunca gera receita nem comissão (só o custo do crédito).
- */
-export function getBillingAmounts(customer: Pick<Customer, "plan_value" | "is_reseller" | "is_internal">) {
-  const internal = isInternalCustomer(customer);
-  return {
-    gross_amount: internal ? 0 : round2(Math.max(0, customer.plan_value)),
-    commission_amount: !internal && customer.is_reseller ? RESELLER_COMMISSION : 0,
-    is_internal: internal,
-    is_reseller: customer.is_reseller,
-  };
+/** O que o usuário logado "ganha" por cliente ativo: revendedor → comissão; sócio → mensal líquido. */
+export function monthlyContribution(
+  customer: Pick<Customer, "plan_value" | "plan_months" | "is_internal" | "is_reseller">,
+  role: UserRole,
+): number {
+  return role === "reseller" ? RESELLER_COMMISSION : monthlyNetValue(customer);
 }

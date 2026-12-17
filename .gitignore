@@ -40,3 +40,9 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# backups locais com dados reais (nunca versionar)
+.local-backup/
+supabase/.temp/
+supabase/.branches/
+supabase/seed.sql

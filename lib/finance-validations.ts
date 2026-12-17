@@ -1,181 +1,179 @@
 import { z } from "zod";
-import { MAX_CREDIT_UNIT_COST, MAX_PLAN_VALUE, MIN_CREDIT_UNIT_COST } from "@/lib/business";
-import { isValidISODate } from "@/lib/date";
 import { parseCurrency } from "@/lib/format";
 import { MONTH_REGEX } from "@/lib/month";
-import { BILLING_EVENT_TYPES, EXPENSE_CATEGORIES } from "@/lib/types";
-import { optionalUuidSchema } from "@/lib/validations";
+import { BILLING_MODELS, EXPENSE_CATEGORIES, MANUAL_CASH_CATEGORIES, USAGE_KINDS } from "@/lib/types";
+import {
+  chargeTypeSchema,
+  consumeSchema,
+  dateSchema,
+  moneyInputSchema,
+  monthsSchema,
+  optionalDateSchema,
+  optionalUuidSchema,
+  screensSchema,
+} from "@/lib/validations";
 
-/**
- * Schemas do módulo financeiro (painéis, despesas e Livro-Razão).
- * Mesmo padrão dos clientes: os formulários usam strings/booleans (entrada =
- * saída) e as Server Actions SEMPRE revalidam e convertem com `to*Row`.
- */
+/** Schemas do financeiro. Formulários usam strings; as actions revalidam e convertem. */
 
 export const uuidSchema = z.string().uuid("ID inválido");
 
-export const monthSchema = z
-  .string()
-  .regex(MONTH_REGEX, "Mês inválido (use AAAA-MM)")
-  .refine((v) => {
-    const year = Number(v.slice(0, 4));
-    return year >= 2000 && year <= 2100;
-  }, "Mês fora do intervalo permitido");
-
-const isoDateSchema = (message: string) => z.string().refine(isValidISODate, message);
-
-/** Valor monetário mascarado ("1.234,56") dentro de [min, max]. */
-function moneySchema(min: number, max: number, message: string) {
-  return z
-    .string()
-    .trim()
-    .min(1, "Informe o valor")
-    .refine((v) => {
-      const n = parseCurrency(v);
-      return Number.isFinite(n) && n >= min && n <= max;
-    }, message);
-}
+export const monthSchema = z.string().regex(MONTH_REGEX, "Mês inválido (use AAAA-MM)");
 
 const notesSchema = z.string().trim().max(500, "Máximo de 500 caracteres");
+const dayField = z
+  .string()
+  .trim()
+  .refine((v) => v === "" || (/^\d{1,2}$/.test(v) && Number(v) >= 1 && Number(v) <= 28), "Dia entre 1 e 28");
+const toDay = (v: string) => (v === "" ? null : Number(v));
 
 /* --------------------------------------------------------------- Painéis --- */
 
-export const panelFormSchema = z.object({
-  name: z.string().trim().min(2, "Informe o nome do painel").max(60, "Máximo de 60 caracteres"),
-  credit_cost: moneySchema(MIN_CREDIT_UNIT_COST, MAX_CREDIT_UNIT_COST, "Custo entre R$ 0,00 e R$ 1.000,00"),
-  is_active: z.boolean(),
-  notes: notesSchema,
-});
-
-export type PanelFormValues = z.infer<typeof panelFormSchema>;
-
-export function toPanelRow(values: PanelFormValues) {
-  return {
-    name: values.name.replace(/\s+/g, " "),
-    credit_cost: parseCurrency(values.credit_cost),
-    is_active: values.is_active,
-    notes: values.notes || null,
-  };
-}
-
-/* ----------------------------------------------------- Lotes de Crédito --- */
-
-export const creditBatchFormSchema = z
+export const panelFormSchema = z
   .object({
-    panel_id: uuidSchema,
-    label: z.string().trim().min(2, "Identifique o lote").max(80, "Máximo de 80 caracteres"),
-    unit_cost: moneySchema(MIN_CREDIT_UNIT_COST, MAX_CREDIT_UNIT_COST, "Custo entre R$ 0,00 e R$ 1.000,00"),
-    quantity_total: z.number().int().min(1, "Mínimo de 1 crédito").max(10000, "Máximo de 10.000 créditos"),
-    quantity_remaining: z.number().int().min(0, "Saldo não pode ser negativo").max(10000, "Máximo de 10.000 créditos"),
-    purchased_at: isoDateSchema("Data inválida"),
+    name: z.string().trim().min(2, "Informe o nome do painel").max(60, "Máximo de 60 caracteres"),
+    billing_model: z.enum(BILLING_MODELS),
+    credit_cost: moneyInputSchema("Preço entre R$ 0,00 e R$ 1.000,00", 1000),
+    screens_per_credit: z.number().int().min(1, "Mínimo 1").max(10, "Máximo 10"),
+    cutoff_day: dayField,
+    payment_day: dayField,
+    due_day: dayField,
+    low_stock_alert: z.number().int().min(0).max(1000),
     is_active: z.boolean(),
     notes: notesSchema,
   })
-  .refine((v) => v.quantity_remaining <= v.quantity_total, {
-    message: "Saldo restante não pode superar a quantidade comprada",
-    path: ["quantity_remaining"],
+  .superRefine((v, ctx) => {
+    if (v.billing_model === "postpaid") {
+      if (!v.cutoff_day) ctx.addIssue({ code: "custom", path: ["cutoff_day"], message: "Informe o dia do corte" });
+      if (!v.payment_day) ctx.addIssue({ code: "custom", path: ["payment_day"], message: "Informe o dia do pagamento" });
+    }
   });
+export type PanelFormValues = z.infer<typeof panelFormSchema>;
 
-export type CreditBatchFormValues = z.infer<typeof creditBatchFormSchema>;
-
-export function toCreditBatchRow(values: CreditBatchFormValues) {
+export function toPanelRow(v: PanelFormValues) {
+  const postpaid = v.billing_model === "postpaid";
   return {
-    panel_id: values.panel_id,
-    label: values.label.replace(/\s+/g, " "),
-    unit_cost: parseCurrency(values.unit_cost),
-    quantity_total: values.quantity_total,
-    quantity_remaining: values.quantity_remaining,
-    purchased_at: values.purchased_at,
-    is_active: values.is_active,
-    notes: values.notes || null,
+    name: v.name.replace(/\s+/g, " "),
+    billing_model: v.billing_model,
+    credit_cost: parseCurrency(v.credit_cost),
+    screens_per_credit: v.screens_per_credit,
+    cutoff_day: postpaid ? toDay(v.cutoff_day) : null,
+    payment_day: postpaid ? toDay(v.payment_day) : null,
+    due_day: postpaid ? toDay(v.due_day) : null,
+    low_stock_alert: v.low_stock_alert,
+    is_active: v.is_active,
+    notes: v.notes || null,
   };
 }
+
+/* ------------------------------------------------------------------ Lotes --- */
+
+export const batchFormSchema = z.object({
+  panel_id: uuidSchema,
+  label: z.string().trim().min(2, "Dê um nome ao lote").max(80, "Máximo de 80 caracteres"),
+  unit_cost: moneyInputSchema("Custo entre R$ 0,00 e R$ 1.000,00", 1000),
+  quantity_total: z.number().int().min(1, "Mínimo 1 crédito").max(10000, "Máximo 10.000"),
+  purchased_at: dateSchema("Data da compra inválida"),
+  account_id: optionalUuidSchema,
+  is_active: z.boolean(),
+  notes: notesSchema,
+});
+export type BatchFormValues = z.infer<typeof batchFormSchema>;
+
+/* --------------------------------------------------------------- Faturas --- */
+
+export const invoiceFormSchema = z.object({
+  id: uuidSchema,
+  unit_price: moneyInputSchema("Preço inválido", 1000),
+  amount_override: z.string().trim(),
+  payment_date: dateSchema("Data de pagamento inválida"),
+  due_date: optionalDateSchema,
+  cycle_start: dateSchema("Início do ciclo inválido"),
+  paid: z.boolean(),
+  paid_amount: z.string().trim(),
+  paid_at: optionalDateSchema,
+  paid_account_id: optionalUuidSchema,
+  notes: notesSchema,
+});
+export type InvoiceFormValues = z.infer<typeof invoiceFormSchema>;
+
+/* -------------------------------------------------- Lançamentos (vendas) --- */
+
+/** Venda avulsa/retroativa (com ou sem consumo de crédito). */
+export const saleFormSchema = z.object({
+  replace_id: optionalUuidSchema,
+  customer_id: optionalUuidSchema,
+  customer_name: z.string().trim().max(120),
+  kind: z.enum(["new", "renewal"]),
+  charge_type: chargeTypeSchema,
+  paid_at: dateSchema("Data do pagamento inválida"),
+  months: monthsSchema,
+  screens: screensSchema,
+  gross_amount: moneyInputSchema(),
+  commission_amount: z.string().trim(),
+  account_id: optionalUuidSchema,
+  service_end: optionalDateSchema,
+  notes: notesSchema,
+  consume: consumeSchema,
+});
+export type SaleFormValues = z.infer<typeof saleFormSchema>;
+
+/* --------------------------------------------------- Consumo de crédito --- */
+
+export const usageFormSchema = z.object({
+  replace_id: optionalUuidSchema,
+  sale_id: optionalUuidSchema,
+  panel_id: uuidSchema,
+  customer_id: optionalUuidSchema,
+  customer_name: z.string().trim().max(120),
+  kind: z.enum(USAGE_KINDS),
+  credits: z.number().int().min(-1000).max(1000).refine((v) => v !== 0, "Informe a quantidade de créditos"),
+  screens: screensSchema,
+  panel_months: z.number().int().min(1).max(24),
+  used_at: dateSchema("Data inválida"),
+  panel_expires_at: optionalDateSchema,
+  batch_id: optionalUuidSchema,
+  unit_cost: z.string().trim(),
+  move_customer: z.boolean(),
+  notes: notesSchema,
+});
+export type UsageFormValues = z.infer<typeof usageFormSchema>;
 
 /* ------------------------------------------------------------- Despesas --- */
 
 export const expenseFormSchema = z.object({
   title: z.string().trim().min(2, "Descreva a despesa").max(120, "Máximo de 120 caracteres"),
-  category: z.enum(EXPENSE_CATEGORIES, { message: "Escolha a categoria" }),
-  amount: moneySchema(0.01, MAX_PLAN_VALUE, "Informe um valor maior que zero"),
-  expense_date: isoDateSchema("Data inválida"),
+  category: z.enum(EXPENSE_CATEGORIES),
+  amount: moneyInputSchema("Valor inválido").refine((v) => parseCurrency(v) > 0, "O valor deve ser maior que zero"),
+  expense_date: dateSchema("Data inválida"),
   reference_month: monthSchema,
-  customer_id: optionalUuidSchema,
+  account_id: optionalUuidSchema,
   panel_id: optionalUuidSchema,
-  credits_used: z.number().int().min(0, "Créditos não podem ser negativos").max(120, "Máximo de 120 créditos"),
-  credit_batch_id: optionalUuidSchema,
+  customer_id: optionalUuidSchema,
   notes: notesSchema,
 });
-
 export type ExpenseFormValues = z.infer<typeof expenseFormSchema>;
 
-export function toExpenseRow(values: ExpenseFormValues) {
-  return {
-    title: values.title,
-    category: values.category,
-    amount: parseCurrency(values.amount),
-    expense_date: values.expense_date,
-    reference_month: values.reference_month,
-    customer_id: values.customer_id || null,
-    panel_id: values.panel_id || null,
-    credits_used: values.credits_used,
-    credit_batch_id: values.credit_batch_id || null,
-    notes: values.notes || null,
-  };
-}
+/* ---------------------------------------------------------------- Caixa --- */
 
-/* ---------------------------------------------------------- Livro-Razão --- */
-
-export const billingEventFormSchema = z.object({
-  customer_id: optionalUuidSchema,
-  customer_name_snapshot: z.string().trim().min(2, "Informe o nome do cliente").max(120, "Nome muito longo"),
-  panel_id: optionalUuidSchema,
-  event_type: z.enum(BILLING_EVENT_TYPES, { message: "Escolha o tipo" }),
-  reference_month: monthSchema,
-  event_date: isoDateSchema("Data inválida"),
-  gross_amount: moneySchema(0, MAX_PLAN_VALUE, "Valor inválido"),
-  commission_amount: moneySchema(0, MAX_PLAN_VALUE, "Valor inválido"),
-  credit_cost: moneySchema(MIN_CREDIT_UNIT_COST, MAX_PLAN_VALUE, "Custo inválido"),
-  credits_used: z.number().int().min(1, "Mínimo de 1 crédito").max(120, "Máximo de 120 créditos"),
-  credit_batch_id: optionalUuidSchema,
-  is_reseller: z.boolean(),
-  is_internal: z.boolean(),
-  notes: notesSchema,
+export const cashEntryFormSchema = z.object({
+  account_id: uuidSchema,
+  entry_date: dateSchema("Data inválida"),
+  direction: z.enum(["in", "out"]),
+  amount: moneyInputSchema("Valor inválido").refine((v) => parseCurrency(v) > 0, "O valor deve ser maior que zero"),
+  category: z.enum(MANUAL_CASH_CATEGORIES),
+  description: z.string().trim().min(2, "Descreva o lançamento").max(200),
 });
+export type CashEntryFormValues = z.infer<typeof cashEntryFormSchema>;
 
-export type BillingEventFormValues = z.infer<typeof billingEventFormSchema>;
-
-export function toBillingEventRow(values: BillingEventFormValues) {
-  return {
-    customer_id: values.customer_id || null,
-    customer_name_snapshot: values.customer_name_snapshot,
-    panel_id: values.panel_id || null,
-    event_type: values.event_type,
-    reference_month: values.reference_month,
-    event_date: values.event_date,
-    // Uso interno nunca gera receita nem comissão.
-    gross_amount: values.is_internal ? 0 : parseCurrency(values.gross_amount),
-    commission_amount: values.is_internal ? 0 : parseCurrency(values.commission_amount),
-    credit_cost: parseCurrency(values.credit_cost),
-    credits_used: values.credits_used,
-    credit_batch_id: values.credit_batch_id || null,
-    is_reseller: values.is_reseller,
-    is_internal: values.is_internal,
-    notes: values.notes || null,
-  };
-}
-
-/** Limite de clientes por importação (protege contra payloads gigantes). */
-export const MAX_IMPORT_BATCH = 500;
-
-export const importCustomersSchema = z.object({
-  month: monthSchema,
-  customerIds: z
-    .array(uuidSchema)
-    .min(1, "Selecione ao menos 1 cliente")
-    .max(MAX_IMPORT_BATCH, `Máximo de ${MAX_IMPORT_BATCH} clientes por vez`),
-  mode: z.enum(["auto", ...BILLING_EVENT_TYPES]),
+export const partnerMovementSchema = z.object({
+  kind: z.enum(["reimbursement", "withdrawal", "contribution"]),
+  partner_account_id: uuidSchema,
+  amount: moneyInputSchema("Valor inválido").refine((v) => parseCurrency(v) > 0, "O valor deve ser maior que zero"),
+  entry_date: dateSchema("Data inválida"),
 });
+export type PartnerMovementValues = z.infer<typeof partnerMovementSchema>;
 
-export type ImportCustomersInput = z.infer<typeof importCustomersSchema>;
-
-export const panelActiveSchema = z.boolean();
+export const accountRenameSchema = z.object({
+  id: uuidSchema,
+  name: z.string().trim().min(1, "Informe o nome").max(60),
+});

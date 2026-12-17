@@ -48,6 +48,18 @@
   --header: rgb(19 27 46 / 0.78);
   --header-border: rgb(91 132 232 / 0.16);
 
+  /* Gráficos — paleta categórica validada (CVD) sobre o card #171a21 */
+  --chart-1: #338ced; /* azul: receita / entradas */
+  --chart-2: #e76624; /* laranja: custos / saídas */
+  --chart-3: #00a888; /* verde-água: lucro / saldo */
+  --chart-track: rgb(237 237 237 / 0.07);
+  --chart-grid: rgb(237 237 237 / 0.06);
+  /* Status (reservados: sempre com ícone + texto) */
+  --status-good: #0aac23;
+  --status-warning: #fbb315;
+  --status-serious: #f18a59;
+  --status-critical: #dc3c3d;
+
   --ease-out-app: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -80,6 +92,14 @@
   --color-ring: var(--ring);
   --color-header: var(--header);
   --color-header-border: var(--header-border);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-track: var(--chart-track);
+  --color-status-good: var(--status-good);
+  --color-status-warning: var(--status-warning);
+  --color-status-serious: var(--status-serious);
+  --color-status-critical: var(--status-critical);
 
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -162,6 +182,110 @@
     background-size: 128px 128px;
     background-position: -1px -1px;
   }
+}
+
+
+/* ------------------------------------------------------------ Animações --- */
+@layer components {
+  /* Esqueleto de carregamento: bloco discreto com um brilho passando. */
+  .skeleton {
+    position: relative;
+    overflow: hidden;
+    background: rgb(255 255 255 / 0.05);
+  }
+  .skeleton::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.06), transparent);
+    animation: skeleton-shine 1.5s ease-in-out infinite;
+  }
+
+  /* Saudação da tela Hoje */
+  .greet-moon {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: greet-rock 7s ease-in-out infinite;
+  }
+  .greet-star {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: greet-twinkle 2.8s ease-in-out infinite;
+  }
+  .greet-halo {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: greet-glow 4.5s ease-in-out infinite;
+  }
+  .greet-rays {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: greet-spin 28s linear infinite;
+  }
+  .greet-cloud {
+    animation: greet-drift 6s ease-in-out infinite alternate;
+  }
+  .greet-shooting {
+    opacity: 0;
+    animation: greet-shoot 9s ease-out 2s infinite;
+  }
+
+  /* Login: colunas de "canais" subindo devagar */
+  .login-reel {
+    animation: login-scroll var(--reel-duration, 60s) linear infinite;
+  }
+  .login-reel[data-reverse] {
+    animation-direction: reverse;
+  }
+  .login-scan {
+    animation: login-scan 6s ease-in-out infinite;
+  }
+  .login-pulse {
+    animation: login-pulse 2.4s ease-in-out infinite;
+  }
+}
+
+@keyframes skeleton-shine {
+  to { transform: translateX(100%); }
+}
+@keyframes greet-rock {
+  0%, 100% { transform: rotate(-7deg) translateY(0); }
+  50% { transform: rotate(5deg) translateY(-1.5px); }
+}
+@keyframes greet-twinkle {
+  0%, 100% { opacity: 0.25; transform: scale(0.6); }
+  50% { opacity: 1; transform: scale(1); }
+}
+@keyframes greet-glow {
+  0%, 100% { opacity: 0.6; transform: scale(0.92); }
+  50% { opacity: 1; transform: scale(1.05); }
+}
+@keyframes greet-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes greet-drift {
+  from { transform: translateX(-1.5px); }
+  to { transform: translateX(2px); }
+}
+@keyframes greet-shoot {
+  0% { opacity: 0; transform: translate(0, 0); }
+  3% { opacity: 0.9; }
+  9% { opacity: 0; transform: translate(26px, 15px); }
+  100% { opacity: 0; transform: translate(26px, 15px); }
+}
+@keyframes login-scroll {
+  from { transform: translateY(0); }
+  to { transform: translateY(-50%); }
+}
+@keyframes login-scan {
+  0%, 100% { transform: translateY(-30%); opacity: 0; }
+  20%, 80% { opacity: 1; }
+  50% { transform: translateY(130%); }
+}
+@keyframes login-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
 }
 
 @media (prefers-reduced-motion: reduce) {

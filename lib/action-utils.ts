@@ -2,20 +2,21 @@ import "server-only";
 
 import type {
   ActionResult,
-  BillingEvent,
+  CashEntry,
+  CreditBatch,
+  CreditUsage,
+  Customer,
   Expense,
-  FinanceCustomer,
+  FinanceAccount,
   Panel,
-  PanelCreditBatch,
+  PanelInvoice,
   PanelOption,
+  Sale,
 } from "@/lib/types";
-import { BILLING_EVENT_TYPES, EXPENSE_CATEGORIES } from "@/lib/types";
+import { CASH_CATEGORIES, CHARGE_TYPES, EXPENSE_CATEGORIES, USAGE_KINDS } from "@/lib/types";
 import type { createClient } from "@/utils/supabase/server";
 
-/**
- * Utilitários compartilhados pelas Server Actions (normalização de linhas do
- * banco, logs sem dados sensíveis e respostas de erro genéricas).
- */
+/** Utilitários das Server Actions: normalização de linhas, logs sem dados sensíveis, erros genéricos. */
 
 export type SupabaseServerClient = Awaited<ReturnType<typeof createClient>>;
 
@@ -23,166 +24,243 @@ export const GENERIC_ERROR = "Não foi possível concluir a operação. Tente no
 
 type DbError = { code?: string; message?: string };
 
-/** Detalhes ficam apenas no log do servidor; o usuário recebe mensagem genérica. */
 export function logDbError(scope: string, error: DbError) {
   console.error(`[${scope}]`, { code: error.code, message: error.message });
 }
 
-/** Violação de FK (registro em uso / referência inexistente). */
 export const isForeignKeyViolation = (error: DbError) => error.code === "23503";
-/** Violação de UNIQUE. */
 export const isUniqueViolation = (error: DbError) => error.code === "23505";
+
+/**
+ * Erros levantados de propósito pelas funções do banco (raise exception com
+ * mensagem em português) podem ser mostrados; o resto vira mensagem genérica.
+ */
+export function rpcErrorMessage(error: DbError): string {
+  if (error.message === "CONCURRENT_UPDATE") return "Este cliente acabou de ser alterado por outra pessoa. A lista foi atualizada.";
+  if (error.code === "42501") return "Você não tem permissão para esta ação.";
+  if (error.code === "P0001" && error.message && error.message.length < 160) return error.message;
+  if (isForeignKeyViolation(error)) return "Este registro está vinculado a outros lançamentos.";
+  return GENERIC_ERROR;
+}
 
 export function invalidForm(error: { flatten: () => { fieldErrors: Record<string, string[] | undefined> } }): ActionResult {
   return { ok: false, error: "Verifique os campos destacados.", fieldErrors: error.flatten().fieldErrors };
 }
 
-const toNumber = (v: unknown) => {
+const num = (v: unknown) => {
   const n = Number(v ?? 0);
   return Number.isFinite(n) ? n : 0;
 };
-const toStringOrNull = (v: unknown) => (typeof v === "string" && v !== "" ? v : null);
+const numOrNull = (v: unknown) => (v === null || v === undefined || v === "" ? null : num(v));
+const str = (v: unknown) => (typeof v === "string" ? v : String(v ?? ""));
+const strOrNull = (v: unknown) => (typeof v === "string" && v !== "" ? v : null);
+const pick = <T extends string>(v: unknown, allowed: readonly T[], fallback: T): T =>
+  typeof v === "string" && (allowed as readonly string[]).includes(v) ? (v as T) : fallback;
 
-/* --------------------------------------------------------------- Painéis --- */
+type Row = Record<string, unknown>;
 
-export const PANEL_COLUMNS = "id, name, credit_cost, is_active, notes, created_at, updated_at";
+/* ----------------------------------------------------------------- linhas --- */
 
-export function normalizePanel(row: Record<string, unknown>): Panel {
+export const PANEL_COLUMNS =
+  "id, name, billing_model, credit_cost, screens_per_credit, cutoff_day, payment_day, due_day, low_stock_alert, is_active, notes, created_at, updated_at";
+
+export function normalizePanel(row: Row): Panel {
   return {
-    id: String(row.id),
-    name: String(row.name ?? ""),
-    credit_cost: toNumber(row.credit_cost),
+    id: str(row.id),
+    name: str(row.name),
+    billing_model: row.billing_model === "postpaid" ? "postpaid" : "prepaid",
+    credit_cost: num(row.credit_cost),
+    screens_per_credit: Math.max(1, num(row.screens_per_credit) || 1),
+    cutoff_day: numOrNull(row.cutoff_day),
+    payment_day: numOrNull(row.payment_day),
+    due_day: numOrNull(row.due_day),
+    low_stock_alert: num(row.low_stock_alert),
     is_active: row.is_active !== false,
-    notes: toStringOrNull(row.notes),
-    created_at: String(row.created_at ?? ""),
-    updated_at: String(row.updated_at ?? ""),
+    notes: strOrNull(row.notes),
+    created_at: str(row.created_at),
+    updated_at: str(row.updated_at),
   };
 }
 
-/** Lê um painel (admin). `null` se não existir ou se a leitura falhar. */
-export async function fetchPanelOption(supabase: SupabaseServerClient, id: string): Promise<PanelOption | null> {
-  const { data, error } = await supabase
-    .from("panels")
-    .select("id, name, credit_cost, is_active")
-    .eq("id", id)
-    .maybeSingle();
-  if (error) {
-    logDbError("panels:fetch", error);
-    return null;
-  }
-  if (!data) return null;
-  const panel = normalizePanel(data as Record<string, unknown>);
-  return { id: panel.id, name: panel.name, credit_cost: panel.credit_cost, is_active: panel.is_active };
-}
-
-/* ----------------------------------------------------- Lotes de Crédito --- */
-
-export const CREDIT_BATCH_COLUMNS =
-  "id, panel_id, label, unit_cost, quantity_total, quantity_remaining, purchased_at, is_active, notes, created_by, created_at, updated_at";
-
-export function normalizeCreditBatch(row: Record<string, unknown>): PanelCreditBatch {
-  const total = Math.max(1, Math.trunc(toNumber(row.quantity_total ?? 1)));
-  const remaining = Math.min(total, Math.max(0, Math.trunc(toNumber(row.quantity_remaining ?? 0))));
+export function toPanelOption(p: Panel): PanelOption {
   return {
-    id: String(row.id),
-    panel_id: String(row.panel_id ?? ""),
-    label: String(row.label ?? ""),
-    unit_cost: toNumber(row.unit_cost),
-    quantity_total: total,
-    quantity_remaining: remaining,
-    purchased_at: String(row.purchased_at ?? ""),
-    is_active: row.is_active !== false,
-    notes: toStringOrNull(row.notes),
-    created_by: toStringOrNull(row.created_by),
-    created_at: String(row.created_at ?? ""),
-    updated_at: String(row.updated_at ?? ""),
+    id: p.id,
+    name: p.name,
+    credit_cost: p.credit_cost,
+    is_active: p.is_active,
+    billing_model: p.billing_model,
+    screens_per_credit: p.screens_per_credit,
   };
 }
 
-/** Lê um lote de créditos (admin). `null` se não existir ou se a leitura falhar. */
-export async function fetchCreditBatch(supabase: SupabaseServerClient, id: string): Promise<PanelCreditBatch | null> {
-  const { data, error } = await supabase
-    .from("panel_credit_batches")
-    .select(CREDIT_BATCH_COLUMNS)
-    .eq("id", id)
-    .maybeSingle();
-  if (error) {
-    logDbError("batches:fetch", error);
-    return null;
-  }
-  if (!data) return null;
-  return normalizeCreditBatch(data as Record<string, unknown>);
+export const BATCH_COLUMNS = "id, panel_id, label, unit_cost, quantity_total, purchased_at, is_active, notes, created_at";
+
+export function normalizeBatch(row: Row): CreditBatch {
+  return {
+    id: str(row.id),
+    panel_id: str(row.panel_id),
+    label: str(row.label),
+    unit_cost: num(row.unit_cost),
+    quantity_total: Math.trunc(num(row.quantity_total)),
+    purchased_at: str(row.purchased_at),
+    is_active: row.is_active !== false,
+    notes: strOrNull(row.notes),
+    created_at: str(row.created_at),
+  };
 }
 
-/* ---------------------------------------------------------- Livro-Razão --- */
+export const INVOICE_COLUMNS =
+  "id, panel_id, cycle_start, cycle_end, payment_date, due_date, unit_price, amount_override, paid_amount, paid_at, paid_account_id, notes";
 
-export const BILLING_EVENT_COLUMNS =
-  "id, customer_id, customer_name_snapshot, panel_id, panel_name_snapshot, event_type, reference_month, event_date, gross_amount, commission_amount, credit_cost, credits_used, credit_batch_id, is_reseller, is_internal, notes, created_by, created_at";
-
-export function normalizeBillingEvent(row: Record<string, unknown>): BillingEvent {
-  const type = row.event_type;
+export function normalizeInvoice(row: Row): PanelInvoice {
   return {
-    id: String(row.id),
-    customer_id: toStringOrNull(row.customer_id),
-    customer_name_snapshot: String(row.customer_name_snapshot ?? ""),
-    panel_id: toStringOrNull(row.panel_id),
-    panel_name_snapshot: toStringOrNull(row.panel_name_snapshot),
-    event_type: (BILLING_EVENT_TYPES as readonly unknown[]).includes(type) ? (type as BillingEvent["event_type"]) : "renewal",
-    reference_month: String(row.reference_month ?? ""),
-    event_date: String(row.event_date ?? ""),
-    gross_amount: toNumber(row.gross_amount),
-    commission_amount: toNumber(row.commission_amount),
-    credit_cost: toNumber(row.credit_cost),
-    credits_used: Math.max(1, Math.trunc(toNumber(row.credits_used ?? 1))),
-    credit_batch_id: toStringOrNull(row.credit_batch_id),
+    id: str(row.id),
+    panel_id: str(row.panel_id),
+    cycle_start: str(row.cycle_start),
+    cycle_end: str(row.cycle_end),
+    payment_date: str(row.payment_date),
+    due_date: strOrNull(row.due_date),
+    unit_price: num(row.unit_price),
+    amount_override: numOrNull(row.amount_override),
+    paid_amount: numOrNull(row.paid_amount),
+    paid_at: strOrNull(row.paid_at),
+    paid_account_id: strOrNull(row.paid_account_id),
+    notes: strOrNull(row.notes),
+  };
+}
+
+export const USAGE_COLUMNS =
+  "id, panel_id, customer_id, customer_name, kind, credits, screens, panel_months, used_at, panel_expires_at, batch_id, invoice_id, unit_cost, sale_id, notes, created_at";
+
+export function normalizeUsage(row: Row): CreditUsage {
+  return {
+    id: str(row.id),
+    panel_id: str(row.panel_id),
+    customer_id: strOrNull(row.customer_id),
+    customer_name: strOrNull(row.customer_name),
+    kind: pick(row.kind, USAGE_KINDS, "other"),
+    credits: Math.trunc(num(row.credits)),
+    screens: Math.max(1, num(row.screens) || 1),
+    panel_months: Math.max(1, num(row.panel_months) || 1),
+    used_at: str(row.used_at),
+    panel_expires_at: strOrNull(row.panel_expires_at),
+    batch_id: strOrNull(row.batch_id),
+    invoice_id: strOrNull(row.invoice_id),
+    unit_cost: numOrNull(row.unit_cost),
+    sale_id: strOrNull(row.sale_id),
+    notes: strOrNull(row.notes),
+    created_at: str(row.created_at),
+  };
+}
+
+export const SALE_COLUMNS =
+  "id, customer_id, customer_name, kind, charge_type, paid_at, service_start, service_end, months, screens, gross_amount, commission_amount, is_reseller, account_id, notes, created_at";
+
+export function normalizeSale(row: Row): Sale {
+  return {
+    id: str(row.id),
+    customer_id: strOrNull(row.customer_id),
+    customer_name: str(row.customer_name),
+    kind: row.kind === "new" ? "new" : "renewal",
+    charge_type: pick(row.charge_type, CHARGE_TYPES, "paid"),
+    paid_at: str(row.paid_at),
+    service_start: str(row.service_start),
+    service_end: str(row.service_end),
+    months: Math.max(1, num(row.months) || 1),
+    screens: Math.max(1, num(row.screens) || 1),
+    gross_amount: num(row.gross_amount),
+    commission_amount: num(row.commission_amount),
     is_reseller: row.is_reseller === true,
-    is_internal: row.is_internal === true,
-    notes: toStringOrNull(row.notes),
-    created_by: toStringOrNull(row.created_by),
-    created_at: String(row.created_at ?? ""),
+    account_id: strOrNull(row.account_id),
+    notes: strOrNull(row.notes),
+    created_at: str(row.created_at),
   };
 }
 
-/* ------------------------------------------------------------- Despesas --- */
+export const CASH_COLUMNS =
+  "id, account_id, entry_date, amount, category, description, partner_account_id, sale_id, batch_id, invoice_id, expense_id, transfer_group, created_at";
+
+export function normalizeCash(row: Row): CashEntry {
+  return {
+    id: str(row.id),
+    account_id: str(row.account_id),
+    entry_date: str(row.entry_date),
+    amount: num(row.amount),
+    category: pick(row.category, CASH_CATEGORIES, "other"),
+    description: str(row.description),
+    partner_account_id: strOrNull(row.partner_account_id),
+    sale_id: strOrNull(row.sale_id),
+    batch_id: strOrNull(row.batch_id),
+    invoice_id: strOrNull(row.invoice_id),
+    expense_id: strOrNull(row.expense_id),
+    transfer_group: strOrNull(row.transfer_group),
+    created_at: str(row.created_at),
+  };
+}
 
 export const EXPENSE_COLUMNS =
-  "id, title, category, amount, reference_month, expense_date, customer_id, panel_id, credits_used, credit_batch_id, notes, created_by, created_at";
+  "id, title, category, amount, reference_month, expense_date, customer_id, panel_id, account_id, notes, created_at";
 
-export function normalizeExpense(row: Record<string, unknown>): Expense {
-  const category = row.category;
+export function normalizeExpense(row: Row): Expense {
   return {
-    id: String(row.id),
-    title: String(row.title ?? ""),
-    category: (EXPENSE_CATEGORIES as readonly unknown[]).includes(category) ? (category as Expense["category"]) : "other",
-    amount: toNumber(row.amount),
-    reference_month: String(row.reference_month ?? ""),
-    expense_date: String(row.expense_date ?? ""),
-    customer_id: toStringOrNull(row.customer_id),
-    panel_id: toStringOrNull(row.panel_id),
-    credits_used: Math.max(0, Math.trunc(toNumber(row.credits_used ?? 0))),
-    credit_batch_id: toStringOrNull(row.credit_batch_id),
-    notes: toStringOrNull(row.notes),
-    created_by: toStringOrNull(row.created_by),
-    created_at: String(row.created_at ?? ""),
+    id: str(row.id),
+    title: str(row.title),
+    category: pick(row.category, EXPENSE_CATEGORIES, "other"),
+    amount: num(row.amount),
+    reference_month: str(row.reference_month),
+    expense_date: str(row.expense_date),
+    customer_id: strOrNull(row.customer_id),
+    panel_id: strOrNull(row.panel_id),
+    account_id: strOrNull(row.account_id),
+    notes: strOrNull(row.notes),
+    created_at: str(row.created_at),
   };
 }
 
-/* ------------------------------------------------------------- Clientes --- */
+export const ACCOUNT_COLUMNS = "id, name, kind, is_active, sort_order";
 
-export const FINANCE_CUSTOMER_COLUMNS =
-  "id, name, phone, plan_value, expires_at, created_at, canceled_at, is_internal, is_reseller, panel_id";
-
-export function normalizeFinanceCustomer(row: Record<string, unknown>): FinanceCustomer {
+export function normalizeAccount(row: Row): FinanceAccount {
   return {
-    id: String(row.id),
-    name: String(row.name ?? ""),
-    phone: toStringOrNull(row.phone),
-    plan_value: toNumber(row.plan_value),
-    expires_at: String(row.expires_at ?? ""),
-    created_at: String(row.created_at ?? ""),
-    canceled_at: toStringOrNull(row.canceled_at),
-    is_internal: row.is_internal === true,
+    id: str(row.id),
+    name: str(row.name),
+    kind: row.kind === "partner" ? "partner" : "bank",
+    is_active: row.is_active !== false,
+    sort_order: num(row.sort_order),
+  };
+}
+
+/* ---------------------------------------------------------------- clientes --- */
+
+const CUSTOMER_BASE =
+  "id, name, phone, mac_address, app_name, plan_value, plan_months, screens, expires_at, notes, created_by, created_at, updated_at, owner_id, is_reseller, canceled_at";
+
+/** Colunas exclusivas dos sócios nem são selecionadas para o revendedor. */
+export const CUSTOMER_COLUMNS = {
+  admin: `${CUSTOMER_BASE}, payment_date, panel_id, is_internal, panel_expires_at`,
+  reseller: CUSTOMER_BASE,
+} as const;
+
+export function normalizeCustomer(row: Row, isAdmin: boolean): Customer {
+  return {
+    id: str(row.id),
+    name: str(row.name),
+    phone: strOrNull(row.phone),
+    mac_address: str(row.mac_address),
+    app_name: strOrNull(row.app_name),
+    plan_value: num(row.plan_value),
+    plan_months: Math.max(1, num(row.plan_months) || 1),
+    screens: Math.max(1, num(row.screens) || 1),
+    expires_at: str(row.expires_at),
+    panel_expires_at: isAdmin ? strOrNull(row.panel_expires_at) : null,
+    notes: strOrNull(row.notes),
+    created_by: strOrNull(row.created_by),
+    created_at: str(row.created_at),
+    updated_at: str(row.updated_at),
+    owner_id: strOrNull(row.owner_id),
     is_reseller: row.is_reseller === true,
-    panel_id: toStringOrNull(row.panel_id),
+    payment_date: isAdmin ? strOrNull(row.payment_date) : null,
+    panel_id: isAdmin ? strOrNull(row.panel_id) : null,
+    canceled_at: strOrNull(row.canceled_at),
+    is_internal: isAdmin && row.is_internal === true,
   };
 }

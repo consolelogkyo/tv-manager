@@ -1,154 +1,252 @@
 "use client";
 
-import { Ban, Pencil } from "lucide-react";
+import { useMemo, useState, useTransition } from "react";
+import { CalendarClock, Coins, HandCoins, Pencil, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+import { deleteSale, deleteUsage } from "@/app/actions/finance";
 import { CancelButton } from "@/components/customers/cancel-button";
 import { CopyMacButton } from "@/components/customers/copy-mac-button";
-import { CustomerTags, PlanValueInfo } from "@/components/customers/customer-value";
 import { DeleteButton } from "@/components/customers/delete-button";
-import { RenewButton } from "@/components/customers/renew-button";
+import { RenewButton } from "@/components/customers/renew-dialog";
 import { StatusBadge } from "@/components/customers/status-badge";
 import type { EnrichedCustomer } from "@/components/customers/types";
 import { WhatsAppLink } from "@/components/customers/whatsapp-link";
+import { useOptionalLedger } from "@/components/finance/ledger-context";
+import { SaleDialog } from "@/components/finance/sale-dialog";
+import { UsageDialog, type UsagePreset } from "@/components/finance/usage-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { InfoTip } from "@/components/ui/info-tip";
-import { describeDays, formatDateBR, toAppDateISO } from "@/lib/date";
-import { formatCurrency } from "@/lib/format";
-import type { GlossaryKey } from "@/lib/glossary";
-import type { UserRole } from "@/lib/types";
+import { RENEW_PERIOD_META, isRenewMonths, monthlyNetValue } from "@/lib/business";
+import { describeDays, formatDateBR } from "@/lib/date";
+import { formatCurrency, plural } from "@/lib/format";
+import { customerTimeline, type UsageWithCost } from "@/lib/ledger";
+import { CHARGE_LABEL, USAGE_KIND_LABEL } from "@/lib/labels";
+import type { CreditUsage, Sale, UserRole } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-const DAYS_TONE = {
-  active: "text-muted-foreground",
-  expiring: "text-warning",
-  expired: "text-destructive",
-  canceled: "text-muted-foreground",
-} as const;
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-start justify-between gap-4 py-2 text-sm">
+      <span className="text-muted-foreground">{label}</span>
+      <span className="text-right">{children}</span>
+    </div>
+  );
+}
 
-/** Ficha completa do cliente: todas as informações e ações que não cabem na linha da lista. */
 export function CustomerDetailsDialog({
   customer,
+  open,
   onOpenChange,
   onEdit,
   userRole,
 }: {
   customer: EnrichedCustomer | null;
-  onOpenChange: (open: boolean) => void;
-  onEdit: (customer: EnrichedCustomer) => void;
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+  onEdit: (c: EnrichedCustomer) => void;
   userRole: UserRole;
 }) {
-  const isAdmin = userRole === "admin";
+  const ledger = useOptionalLedger();
+  const isAdmin = userRole === "admin" && ledger !== null;
+  const [saleDialog, setSaleDialog] = useState<{ open: boolean; sale: Sale | null }>({ open: false, sale: null });
+  const [usageDialog, setUsageDialog] = useState<{ open: boolean; usage: CreditUsage | null; preset?: UsagePreset }>({ open: false, usage: null });
+  const [pending, startTransition] = useTransition();
+
+  const timeline = useMemo(() => (customer && ledger ? customerTimeline(ledger, customer.id) : []), [customer, ledger]);
+  const totals = useMemo(() => {
+    let paid = 0;
+    let cost = 0;
+    for (const item of timeline) {
+      if (item.type === "sale") paid += item.sale.gross_amount - item.sale.commission_amount;
+      else cost += item.usage.totalCost;
+    }
+    return { paid, cost, margin: paid - cost };
+  }, [timeline]);
+
+  if (!customer) return null;
+
+  function remove(kind: "sale" | "usage", id: string, withUsages = false) {
+    startTransition(async () => {
+      const result = kind === "sale" ? await deleteSale(id, withUsages) : await deleteUsage(id);
+      if (result.ok) toast.success(result.message);
+      else toast.error(result.error);
+    });
+  }
+
+  const period = isRenewMonths(customer.plan_months) ? RENEW_PERIOD_META[customer.plan_months].label : `${customer.plan_months} meses`;
 
   return (
-    <Dialog open={customer !== null} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
-        {customer && (
-          <>
-            <DialogHeader>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <DialogTitle className="text-lg">{customer.name}</DialogTitle>
-                <StatusBadge status={customer.status} days={customer.days} />
-              </div>
-              <DialogDescription asChild>
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <CustomerTags customer={customer} userRole={userRole} />
-                </div>
-              </DialogDescription>
-            </DialogHeader>
+    <>
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex flex-wrap items-center gap-2">
+              {customer.name}
+              <StatusBadge status={customer.status} days={customer.days} />
+            </DialogTitle>
+            <DialogDescription>{customer.canceled_at ? `Cancelado em ${formatDateBR(customer.canceled_at)}` : describeDays(customer.days)}</DialogDescription>
+          </DialogHeader>
 
-            <div className="-mx-1 overflow-y-auto px-1">
-              <dl className="divide-y divide-border rounded-lg border border-border bg-background">
-                <Row label="WhatsApp">
-                  <WhatsAppLink customer={customer} />
-                </Row>
-                <Row label="MAC Address">
-                  <CopyMacButton id={`details-mac-${customer.id}`} value={customer.mac_address} />
-                </Row>
-                <Row label="Aplicativo">{customer.app_name || <Muted>Não informado</Muted>}</Row>
-                {isAdmin && (
-                  <Row label="Painel" term="panel">
-                    {customer.panel ? (
-                      <span>
-                        {customer.panel.name}{" "}
-                        <Muted>· {formatCurrency(customer.panel.credit_cost)}/crédito</Muted>
-                      </span>
-                    ) : (
-                      <span className="text-warning">Sem painel definido</span>
-                    )}
-                  </Row>
-                )}
-                <Row label={isAdmin ? "Valor líquido" : "Valor mensal"} term={isAdmin ? "netValue" : "resellerCommission"}>
-                  <PlanValueInfo customer={customer} userRole={userRole} />
-                </Row>
-                <Row label="Vencimento">
-                  <span className="text-right">
-                    <span className="tabular-nums">{formatDateBR(customer.expires_at)}</span>
-                    <span className={cn("block text-xs", DAYS_TONE[customer.status])}>{describeDays(customer.days)}</span>
-                  </span>
-                </Row>
-                {isAdmin && customer.payment_date && (
-                  <Row label="Data do pagamento" term="paymentDate">
-                    <span className="tabular-nums">{formatDateBR(customer.payment_date)}</span>
-                  </Row>
-                )}
-                {customer.canceled_at && (
-                  <Row label="Cancelado em" term="cancelChurn">
-                    <span className="inline-flex items-center gap-1.5 tabular-nums">
-                      <Ban className="size-3.5 text-subtle-foreground" strokeWidth={1.75} aria-hidden="true" />
-                      {formatDateBR(customer.canceled_at)}
-                    </span>
-                  </Row>
-                )}
-                <Row label="Cadastrado em">
-                  <span className="tabular-nums">{formatDateBR(toAppDateISO(customer.created_at))}</span>
-                </Row>
-              </dl>
-
-              {customer.notes && (
-                <div className="mt-3 rounded-lg border border-border bg-background px-3.5 py-3">
-                  <p className="text-xs text-subtle-foreground">Observações</p>
-                  <p className="mt-1 text-sm break-words whitespace-pre-line text-muted-foreground">{customer.notes}</p>
-                </div>
+          <div className="-mx-1 space-y-5 overflow-y-auto px-1">
+            <div className="flex flex-wrap gap-2">
+              <RenewButton customer={customer} userRole={userRole} />
+              <Button size="sm" variant="outline" onClick={() => onEdit(customer)}>
+                <Pencil /> Editar
+              </Button>
+              {isAdmin && (
+                <>
+                  <Button size="sm" variant="outline" onClick={() => setSaleDialog({ open: true, sale: null })}>
+                    <HandCoins /> Lançar pagamento
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => setUsageDialog({ open: true, usage: null, preset: { customerId: customer.id } })}>
+                    <Coins /> Registrar crédito
+                  </Button>
+                </>
               )}
             </div>
 
-            <div className="flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-center gap-1">
-                <CancelButton customer={customer} full />
-                <DeleteButton customer={customer} full />
-              </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  id={`details-edit-${customer.id}`}
-                  variant="outline"
-                  size="sm"
-                  className="flex-1 sm:flex-none"
-                  onClick={() => onEdit(customer)}
-                >
-                  <Pencil /> Editar
+            {customer.needsPanelRenewal && isAdmin && (
+              <div className="flex flex-wrap items-center gap-3 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2.5 text-sm">
+                <CalendarClock className="size-4 text-warning" strokeWidth={1.75} />
+                <span className="flex-1">
+                  Pagou até {formatDateBR(customer.expires_at)}, mas no painel vale só até {customer.panel_expires_at && formatDateBR(customer.panel_expires_at)}.
+                </span>
+                <Button size="sm" onClick={() => setUsageDialog({ open: true, usage: null, preset: { customerId: customer.id, kind: "panel_renewal" } })}>
+                  Renovei no painel
                 </Button>
-                <RenewButton customer={customer} className="flex-1 sm:flex-none" />
+              </div>
+            )}
+
+            <div className="grid gap-x-8 sm:grid-cols-2">
+              <div className="divide-y divide-border">
+                <Row label="Vencimento">{formatDateBR(customer.expires_at)}</Row>
+                {isAdmin && <Row label="Painel">{customer.panel ? customer.panel.name : <span className="text-warning">Sem painel</span>}</Row>}
+                {isAdmin && <Row label="Válido no painel até">{customer.panel_expires_at ? formatDateBR(customer.panel_expires_at) : "—"}</Row>}
+                <Row label="Plano">
+                  {customer.is_internal ? "Família" : `${formatCurrency(customer.plan_value)} · ${period}`} · {plural(customer.screens, "tela", "telas")}
+                </Row>
+              </div>
+              <div className="divide-y divide-border">
+                <Row label="WhatsApp">
+                  <WhatsAppLink customer={customer} />
+                </Row>
+                <Row label="MAC">
+                  <CopyMacButton value={customer.mac_address} />
+                </Row>
+                <Row label="App">{customer.app_name || "—"}</Row>
+                {isAdmin && <Row label="Rende por mês">{formatCurrency(monthlyNetValue(customer))}</Row>}
               </div>
             </div>
-          </>
-        )}
-      </DialogContent>
-    </Dialog>
+            {customer.notes && <p className="rounded-lg bg-muted/50 px-3 py-2 text-sm whitespace-pre-wrap text-muted-foreground">{customer.notes}</p>}
+
+            {isAdmin && (
+              <section className="space-y-3">
+                <div className="flex items-end justify-between gap-3">
+                  <h3 className="text-sm font-semibold">Histórico</h3>
+                  <p className="text-xs text-muted-foreground">
+                    Recebido {formatCurrency(totals.paid)} · créditos {formatCurrency(totals.cost)} ·{" "}
+                    <span className={cn("font-medium", totals.margin >= 0 ? "text-success" : "text-destructive")}>sobrou {formatCurrency(totals.margin)}</span>
+                  </p>
+                </div>
+                {timeline.length === 0 ? (
+                  <p className="rounded-lg border border-dashed border-border px-3 py-6 text-center text-sm text-muted-foreground">
+                    Nada lançado ainda. Use “Lançar pagamento” para registrar o histórico antigo.
+                  </p>
+                ) : (
+                  <ol className="relative space-y-1 border-l border-border pl-4">
+                    {timeline.map((item) =>
+                      item.type === "sale" ? (
+                        <li key={`s-${item.sale.id}`} className="group relative rounded-lg px-2 py-2 hover:bg-white/[0.03]">
+                          <span className="absolute top-3.5 -left-[21px] size-2.5 rounded-full border-2 border-card bg-chart-1" aria-hidden="true" />
+                          <div className="flex flex-wrap items-center gap-2 text-sm">
+                            <span className="text-subtle-foreground tabular-nums">{formatDateBR(item.sale.paid_at)}</span>
+                            <span className="font-medium">{item.sale.kind === "new" ? "Entrada" : "Renovação"}</span>
+                            <Badge variant={item.sale.charge_type === "paid" ? "accent" : "default"}>{CHARGE_LABEL[item.sale.charge_type]}</Badge>
+                            <span className="text-muted-foreground">
+                              {item.sale.months} {item.sale.months === 1 ? "mês" : "meses"} · até {formatDateBR(item.sale.service_end)}
+                            </span>
+                            <span className="ml-auto font-medium tabular-nums">{formatCurrency(item.sale.gross_amount)}</span>
+                            <span className="flex gap-0.5 opacity-60 group-hover:opacity-100">
+                              <Button size="icon-sm" variant="ghost" aria-label="Corrigir pagamento" onClick={() => setSaleDialog({ open: true, sale: item.sale })}>
+                                <Pencil />
+                              </Button>
+                              <Button
+                                size="icon-sm"
+                                variant="ghost"
+                                aria-label="Excluir pagamento"
+                                disabled={pending}
+                                onClick={() => {
+                                  if (window.confirm("Excluir este pagamento? Os créditos ligados a ele também serão excluídos.")) remove("sale", item.sale.id, true);
+                                }}
+                              >
+                                <Trash2 />
+                              </Button>
+                            </span>
+                          </div>
+                          {item.sale.commission_amount > 0 && <p className="text-xs text-muted-foreground">Comissão {formatCurrency(item.sale.commission_amount)}</p>}
+                          {item.sale.notes && <p className="text-xs text-muted-foreground">{item.sale.notes}</p>}
+                        </li>
+                      ) : (
+                        <UsageItem
+                          key={`u-${item.usage.id}`}
+                          usage={item.usage}
+                          pending={pending}
+                          onEdit={() => setUsageDialog({ open: true, usage: item.usage })}
+                          onDelete={() => {
+                            if (window.confirm("Excluir este consumo? O crédito volta para o estoque/fatura.")) remove("usage", item.usage.id);
+                          }}
+                        />
+                      ),
+                    )}
+                  </ol>
+                )}
+              </section>
+            )}
+
+            <div className="flex flex-wrap gap-2 border-t border-border pt-4">
+              <CancelButton customer={customer} full />
+              <DeleteButton customer={customer} full />
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {isAdmin && (
+        <>
+          <SaleDialog open={saleDialog.open} onOpenChange={(o) => setSaleDialog((s) => ({ ...s, open: o }))} customerId={customer.id} sale={saleDialog.sale} />
+          <UsageDialog open={usageDialog.open} onOpenChange={(o) => setUsageDialog((s) => ({ ...s, open: o }))} usage={usageDialog.usage} preset={usageDialog.preset} />
+        </>
+      )}
+    </>
   );
 }
 
-function Row({ label, term, children }: { label: string; term?: GlossaryKey; children: React.ReactNode }) {
+function UsageItem({ usage, pending, onEdit, onDelete }: { usage: UsageWithCost; pending: boolean; onEdit: () => void; onDelete: () => void }) {
   return (
-    <div className="flex min-h-11 items-center justify-between gap-4 px-3.5 py-2 text-sm">
-      <dt className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
-        {label}
-        {term && <InfoTip term={term} align="start" />}
-      </dt>
-      <dd className="min-w-0 text-right">{children}</dd>
-    </div>
+    <li className="group relative rounded-lg px-2 py-2 hover:bg-white/[0.03]">
+      <span className="absolute top-3.5 -left-[21px] size-2.5 rounded-full border-2 border-card bg-chart-2" aria-hidden="true" />
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="text-subtle-foreground tabular-nums">{formatDateBR(usage.used_at)}</span>
+        <span className="inline-flex items-center gap-1">
+          <Coins className="size-3.5 text-subtle-foreground" strokeWidth={1.75} />
+          {plural(usage.credits, "crédito", "créditos")} · {USAGE_KIND_LABEL[usage.kind]}
+        </span>
+        <span className="text-muted-foreground">
+          {usage.panelName}
+          {usage.panel_expires_at && ` · até ${formatDateBR(usage.panel_expires_at)}`}
+        </span>
+        {usage.noStock && <Badge variant="warning">sem estoque</Badge>}
+        <span className="ml-auto text-muted-foreground tabular-nums">− {formatCurrency(usage.totalCost)}</span>
+        <span className="flex gap-0.5 opacity-60 group-hover:opacity-100">
+          <Button size="icon-sm" variant="ghost" aria-label="Corrigir consumo" onClick={onEdit}>
+            <Pencil />
+          </Button>
+          <Button size="icon-sm" variant="ghost" aria-label="Excluir consumo" disabled={pending} onClick={onDelete}>
+            <Trash2 />
+          </Button>
+        </span>
+      </div>
+    </li>
   );
-}
-
-function Muted({ children }: { children: React.ReactNode }) {
-  return <span className="text-subtle-foreground">{children}</span>;
 }

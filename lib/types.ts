@@ -1,6 +1,6 @@
 /**
  * Cargo do usuário logado (coluna `public.admins.role`).
- * - `admin`: vendedores principais — veem todos os clientes e o módulo financeiro.
+ * - `admin`: sócios — veem todos os clientes e o financeiro.
  * - `reseller`: revendedor — vê apenas os próprios clientes (RLS por `owner_id`).
  */
 export type UserRole = "admin" | "reseller";
@@ -17,26 +17,25 @@ export type Customer = {
   phone: string | null;
   mac_address: string;
   app_name: string | null;
-  /**
-   * Valor mensal cobrado. Clientes antigos podem ter valor negativo (custo
-   * interno legado); os novos usam `is_internal = true` com valor 0.
-   */
+  /** Valor cobrado por ciclo (ex.: R$ 150 no trimestral). Mensal = plan_value / plan_months. */
   plan_value: number;
-  expires_at: string; // YYYY-MM-DD — vencimento técnico do sinal da TV
+  /** Duração do plano que o cliente paga, em meses (1, 2, 3, 6, 12). */
+  plan_months: number;
+  screens: number;
+  /** YYYY-MM-DD — até quando o cliente PAGOU. */
+  expires_at: string;
+  /** YYYY-MM-DD — até quando o acesso está ativo NO PAINEL (exclusivo admin). */
+  panel_expires_at: string | null;
   notes: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;
   owner_id: string | null;
-  /** `true` quando o cliente foi cadastrado pelo revendedor. */
   is_reseller: boolean;
-  /** YYYY-MM-DD — data alternativa de pagamento (exclusivo admin). Sempre `null` para o revendedor. */
   payment_date: string | null;
-  /** Painel/servidor do cliente (exclusivo admin). Sempre `null` na visão do revendedor. */
   panel_id: string | null;
-  /** YYYY-MM-DD — data do cancelamento (churn). `null` = cliente na carteira. */
   canceled_at: string | null;
-  /** Acesso de uso próprio/familiar: consome crédito, mas não gera receita (exclusivo admin). */
+  /** Família / uso próprio: consome crédito, não gera receita. */
   is_internal: boolean;
 };
 
@@ -44,86 +43,150 @@ export type ActionResult<T = undefined> =
   | { ok: true; message: string; data?: T }
   | { ok: false; error: string; fieldErrors?: Record<string, string[] | undefined> };
 
-export type RenewMode = "auto" | "from_expiry" | "from_today";
-
 /* --------------------------------------------------------------- Painéis --- */
+
+export const BILLING_MODELS = ["prepaid", "postpaid"] as const;
+export type BillingModel = (typeof BILLING_MODELS)[number];
 
 export type Panel = {
   id: string;
   name: string;
-  /** Custo de 1 crédito (R$) neste painel. */
+  billing_model: BillingModel;
+  /** Preço de referência de 1 crédito (pré: custo sem lote · pós: preço padrão de novos ciclos). */
   credit_cost: number;
+  screens_per_credit: number;
+  cutoff_day: number | null;
+  payment_day: number | null;
+  due_day: number | null;
+  low_stock_alert: number;
   is_active: boolean;
   notes: string | null;
   created_at: string;
   updated_at: string;
 };
 
-/** Dados mínimos de painel usados no formulário/lista de clientes. */
-export type PanelOption = Pick<Panel, "id" | "name" | "credit_cost" | "is_active">;
+export type PanelOption = Pick<Panel, "id" | "name" | "credit_cost" | "is_active" | "billing_model" | "screens_per_credit">;
 
-export type PanelCreditBatch = {
+export type CreditBatch = {
   id: string;
   panel_id: string;
   label: string;
   unit_cost: number;
   quantity_total: number;
-  quantity_remaining: number;
-  /** `YYYY-MM-DD` */
   purchased_at: string;
   is_active: boolean;
   notes: string | null;
-  created_by: string | null;
   created_at: string;
-  updated_at: string;
 };
 
-export const CREDIT_SOURCE_MODES = ["batch", "panel_default", "custom"] as const;
-export type CreditSourceMode = (typeof CREDIT_SOURCE_MODES)[number];
-
-export type CreditSourceValue = {
-  mode: CreditSourceMode;
-  batchId: string;
-  customUnitCost: string;
+export type PanelInvoice = {
+  id: string;
+  panel_id: string;
+  cycle_start: string;
+  cycle_end: string;
+  payment_date: string;
+  due_date: string | null;
+  unit_price: number;
+  amount_override: number | null;
+  paid_amount: number | null;
+  paid_at: string | null;
+  paid_account_id: string | null;
+  notes: string | null;
 };
 
-/* --------------------------------------------------------- Livro-Razão --- */
+export const USAGE_KINDS = ["activation", "renewal", "panel_renewal", "migration", "test", "adjustment", "other"] as const;
+export type UsageKind = (typeof USAGE_KINDS)[number];
 
-export const BILLING_EVENT_TYPES = ["new_subscription", "renewal"] as const;
-export type BillingEventType = (typeof BILLING_EVENT_TYPES)[number];
+export type CreditUsage = {
+  id: string;
+  panel_id: string;
+  customer_id: string | null;
+  customer_name: string | null;
+  kind: UsageKind;
+  credits: number;
+  screens: number;
+  panel_months: number;
+  used_at: string;
+  panel_expires_at: string | null;
+  batch_id: string | null;
+  invoice_id: string | null;
+  /** Custo unitário gravado (pré-pago). `null` no pós-pago = preço da fatura. */
+  unit_cost: number | null;
+  sale_id: string | null;
+  notes: string | null;
+  created_at: string;
+};
 
-export type BillingEvent = {
+export const CHARGE_TYPES = ["paid", "family", "courtesy"] as const;
+export type ChargeType = (typeof CHARGE_TYPES)[number];
+
+export type Sale = {
   id: string;
   customer_id: string | null;
-  customer_name_snapshot: string;
-  panel_id: string | null;
-  panel_name_snapshot: string | null;
-  event_type: BillingEventType;
-  /** `YYYY-MM` */
-  reference_month: string;
-  /** `YYYY-MM-DD` */
-  event_date: string;
+  customer_name: string;
+  kind: "new" | "renewal";
+  charge_type: ChargeType;
+  paid_at: string;
+  service_start: string;
+  service_end: string;
+  months: number;
+  screens: number;
   gross_amount: number;
   commission_amount: number;
-  credit_cost: number;
-  credits_used: number;
-  credit_batch_id: string | null;
   is_reseller: boolean;
-  is_internal: boolean;
+  account_id: string | null;
   notes: string | null;
-  created_by: string | null;
   created_at: string;
 };
 
-/* ------------------------------------------------------------- Despesas --- */
+export type FinanceAccount = {
+  id: string;
+  name: string;
+  kind: "bank" | "partner";
+  is_active: boolean;
+  sort_order: number;
+};
+
+export const CASH_CATEGORIES = [
+  "sale",
+  "credit_purchase",
+  "panel_invoice",
+  "expense",
+  "interest",
+  "partner_contribution",
+  "partner_reimbursement",
+  "partner_withdrawal",
+  "adjustment",
+  "other",
+] as const;
+export type CashCategory = (typeof CASH_CATEGORIES)[number];
+
+/** Categorias que podem ser lançadas à mão no caixa (as demais nascem de vendas, lotes, faturas, despesas). */
+export const MANUAL_CASH_CATEGORIES = ["interest", "adjustment", "other"] as const;
+
+export type CashEntry = {
+  id: string;
+  account_id: string;
+  entry_date: string;
+  amount: number;
+  category: CashCategory;
+  description: string;
+  partner_account_id: string | null;
+  sale_id: string | null;
+  batch_id: string | null;
+  invoice_id: string | null;
+  expense_id: string | null;
+  transfer_group: string | null;
+  created_at: string;
+};
 
 export const EXPENSE_CATEGORIES = [
-  "panel_migration",
   "whatsapp_chip",
   "app_license",
   "marketing",
   "infrastructure",
   "internal_use",
+  "panel_migration",
   "other",
 ] as const;
 export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
@@ -133,53 +196,27 @@ export type Expense = {
   title: string;
   category: ExpenseCategory;
   amount: number;
-  /** `YYYY-MM` */
   reference_month: string;
-  /** `YYYY-MM-DD` */
   expense_date: string;
   customer_id: string | null;
   panel_id: string | null;
-  credits_used: number;
-  credit_batch_id: string | null;
+  account_id: string | null;
   notes: string | null;
-  created_by: string | null;
   created_at: string;
 };
 
-/* ----------------------------------------------------------- Financeiro --- */
-
-/** Recorte de cliente usado pelo módulo financeiro (churn, importação, vínculos). */
-export type FinanceCustomer = Pick<
-  Customer,
-  | "id"
-  | "name"
-  | "phone"
-  | "plan_value"
-  | "expires_at"
-  | "created_at"
-  | "canceled_at"
-  | "is_internal"
-  | "is_reseller"
-  | "panel_id"
->;
-
-export type FinanceData = {
+/** Tudo que o financeiro precisa, carregado de uma vez (volumes pequenos). */
+export type LedgerData = {
   panels: Panel[];
-  batches: PanelCreditBatch[];
-  events: BillingEvent[];
+  batches: CreditBatch[];
+  invoices: PanelInvoice[];
+  usages: CreditUsage[];
+  sales: Sale[];
+  cash: CashEntry[];
   expenses: Expense[];
-  customers: FinanceCustomer[];
+  accounts: FinanceAccount[];
+  customers: Customer[];
 };
-
-export const FINANCE_TABS = ["overview", "evolution", "expenses", "panels"] as const;
-export type FinanceTab = (typeof FINANCE_TABS)[number];
-
-export function isFinanceTab(value: unknown): value is FinanceTab {
-  return typeof value === "string" && (FINANCE_TABS as readonly string[]).includes(value);
-}
-
-/** Modo de importação retroativa de clientes para o Livro-Razão. */
-export type ImportMode = "auto" | BillingEventType;
 
 /* ------------------------------------------------------ Catálogo de Apps --- */
 
@@ -199,7 +236,6 @@ export type TvApp = {
   updated_at: string;
 };
 
-/** Sugestão de app (deduplicada por nome) usada no formulário de clientes. */
 export type AppSuggestion = {
   name: string;
   isFavorite: boolean;
