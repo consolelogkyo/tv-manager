@@ -103,7 +103,9 @@ curl -s https://SEU-SUBDOMINIO.duckdns.org/ | head -c 200   # a Evolution respon
 Ainda dentro da VM. O token da instância é gerado aqui e depois vai para a Vercel.
 
 ```bash
-cd ~/tv-manager/infra/whatsapp && set -a && . ./.env && set +a
+cd ~/tv-manager/infra/whatsapp
+# Não use ". ./.env": o valor "TV Manager (bot)" quebra o bash. Leia só a chave:
+AUTHENTICATION_API_KEY=$(grep ^AUTHENTICATION_API_KEY= .env | cut -d= -f2-)
 INSTANCE_TOKEN=$(openssl rand -hex 32); echo "Guarde para a Vercel: $INSTANCE_TOKEN"
 curl -s -X POST http://localhost:8080/instance/create \
   -H "apikey: $AUTHENTICATION_API_KEY" -H "Content-Type: application/json" \
