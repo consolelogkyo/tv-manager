@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useMemo } from "react";
-import { CalendarClock, Coins, Receipt } from "lucide-react";
+import { CalendarClock, ChevronRight, Coins, Receipt } from "lucide-react";
 import { useLedger } from "@/components/finance/ledger-context";
-import { CheckRow, MoneyInput, Segmented, Summary } from "@/components/forms/fields";
+import { MoneyInput, Segmented, Summary, SwitchRow } from "@/components/forms/fields";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -11,6 +11,7 @@ import { creditsPerMonth, round2 } from "@/lib/business";
 import { addMonthsISO, formatDateBR } from "@/lib/date";
 import { formatCurrency, numberToCurrencyInput, parseCurrency, plural } from "@/lib/format";
 import { BILLING_LABEL } from "@/lib/labels";
+import { cn } from "@/lib/utils";
 import type { ConsumeValues } from "@/lib/validations";
 
 export function emptyConsume(panelId: string | null, months: number, credits = months): ConsumeValues {
@@ -41,6 +42,7 @@ export function ConsumeFields({
   panelBase,
   allowDisable = true,
   title = "Crédito no painel",
+  plain = false,
 }: {
   idPrefix: string;
   value: ConsumeValues;
@@ -54,6 +56,8 @@ export function ConsumeFields({
   panelBase: string;
   allowDisable?: boolean;
   title?: string;
+  /** Sem a caixa em volta (quando já está dentro de uma etapa do formulário). */
+  plain?: boolean;
 }) {
   const ledger = useLedger();
   const panel = ledger.panels.find((p) => p.id === value.panel_id) ?? null;
@@ -108,17 +112,23 @@ export function ConsumeFields({
   }, [panel, value.credits, value.unit_cost, value.batch_id, availableBatches]);
 
   const partial = panel && value.panel_months < serviceMonths;
+  const advancedSet = value.unit_cost !== "" || value.batch_id !== "";
 
   return (
-    <div className="space-y-3 rounded-xl border border-border bg-white/[0.02] p-3.5">
+    <div className={cn("space-y-3", !plain && "rounded-xl border border-border bg-white/[0.02] p-3.5")}>
       {allowDisable ? (
-        <CheckRow id={`${idPrefix}-enabled`} checked={value.enabled} onChange={(v) => set({ enabled: v })}>
-          <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-            <Coins className="size-4 text-primary-ink" strokeWidth={1.75} />
-            {title}
-          </span>
-          <span className="block text-xs text-muted-foreground">Desmarque só se este lançamento não gastou crédito (ex.: já registrado antes).</span>
-        </CheckRow>
+        <SwitchRow
+          id={`${idPrefix}-enabled`}
+          checked={value.enabled}
+          onChange={(v) => set({ enabled: v })}
+          label={
+            <span className="inline-flex items-center gap-1.5">
+              <Coins className="size-4 text-primary-ink" strokeWidth={1.75} />
+              {title}
+            </span>
+          }
+          description={value.enabled ? undefined : "Não gasta crédito (ex.: já foi registrado antes)."}
+        />
       ) : (
         <p className="inline-flex items-center gap-1.5 text-sm font-medium">
           <Coins className="size-4 text-primary-ink" strokeWidth={1.75} />
@@ -142,18 +152,20 @@ export function ConsumeFields({
 
           {panel && (
             <>
-              <div className="space-y-1.5 sm:col-span-2">
-                <p className="text-sm font-medium">Como foi cadastrado no painel?</p>
+              {serviceMonths > 1 && (
+                <div className="space-y-1.5 sm:col-span-2">
+                  <p className="text-sm font-medium">Como foi cadastrado no painel?</p>
                 <Segmented
                   name="Meses cadastrados no painel"
                   value={value.panel_months === serviceMonths ? "full" : value.panel_months === 1 ? "one" : "custom"}
                   onChange={(v) => set({ panel_months: v === "full" ? serviceMonths : 1 })}
                   options={[
                     { value: "full", label: `Período todo (${serviceMonths} ${serviceMonths === 1 ? "mês" : "meses"})`, hint: `${plural(perMonth * serviceMonths, "crédito", "créditos")} agora` },
-                    ...(serviceMonths > 1 ? [{ value: "one" as const, label: "Só 1 mês", hint: `${plural(perMonth, "crédito", "créditos")} agora · renova depois` }] : []),
+                    { value: "one" as const, label: "Só 1 mês", hint: `${plural(perMonth, "crédito", "créditos")} agora · renova depois` },
                   ]}
                 />
-              </div>
+                </div>
+              )}
 
               <FormField label="Créditos gastos" htmlFor={`${idPrefix}-credits`} hint={`${plural(screens, "tela", "telas")} ÷ ${panel.screens_per_credit} por crédito = ${perMonth}/mês`}>
                 <Input
@@ -176,6 +188,13 @@ export function ConsumeFields({
                 />
               </FormField>
 
+              <details className="group sm:col-span-2" open={advancedSet || undefined}>
+                <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground">
+                  <ChevronRight className="size-3.5 transition-transform group-open:rotate-90" />
+                  {panel.billing_model === "prepaid" ? "Lote e custo do crédito" : "Preço fixo por crédito"}
+                  {advancedSet && <span className="text-primary-ink">· ajustado</span>}
+                </summary>
+                <div className="mt-3 grid gap-3">
               {panel.billing_model === "prepaid" && (
                 <FormField label="De qual lote sai?" htmlFor={`${idPrefix}-batch`} className="sm:col-span-2">
                   <NativeSelect
@@ -208,6 +227,8 @@ export function ConsumeFields({
                   <MoneyInput id={`${idPrefix}-unit`} value={value.unit_cost} onChange={(v) => set({ unit_cost: v })} placeholder="Preço da fatura" />
                 </FormField>
               )}
+                </div>
+              </details>
 
               {preview && (
                 <Summary className="sm:col-span-2" tone={preview.warn ? "warning" : "default"}>
@@ -226,7 +247,7 @@ export function ConsumeFields({
                   {partial && (
                     <p className="mt-1.5 flex items-start gap-2 text-xs text-muted-foreground">
                       <CalendarClock className="mt-px size-3.5 shrink-0" strokeWidth={1.75} />
-                      Vence no painel em {formatDateBR(value.panel_expires_at || autoExpires)}. O sistema avisa em “Hoje” quando for hora de renovar no painel.
+                      Vence no painel em {formatDateBR(value.panel_expires_at || autoExpires)}. O sistema avisa em “Hoje” e no grupo do WhatsApp quando for hora de renovar no painel.
                     </p>
                   )}
                 </Summary>

@@ -1,16 +1,19 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
-import { Bot, Loader2 } from "lucide-react";
+import { BellRing, Bot, Check, CalendarClock, CalendarCog, ChevronDown, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { getCustomerBotInfo, saveCustomerBotPrefs, type CustomerBotInfo } from "@/app/actions/bot";
 import { CheckRow, MoneyInput, Segmented } from "@/components/forms/fields";
+import { DetailSection } from "@/components/customers/detail-section";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SKIP_LABEL, TEMPLATE_LABEL } from "@/lib/bot/reminders";
 import { formatDateBR, getTodayISO } from "@/lib/date";
 import { numberToCurrencyInput } from "@/lib/format";
 import type { Customer } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 type Mode = "default" | "on" | "off";
 
@@ -27,6 +30,7 @@ export function CustomerBotSection({ customer }: { customer: Customer }) {
   const [skip, setSkip] = useState(false);
   const [amount, setAmount] = useState("");
   const [remindOn, setRemindOn] = useState("");
+  const [showExceptions, setShowExceptions] = useState(false);
 
   const load = () =>
     getCustomerBotInfo(customer.id).then((result) => {
@@ -41,6 +45,7 @@ export function CustomerBotSection({ customer }: { customer: Customer }) {
       setSkip(current?.override_skip ?? false);
       setAmount(current?.override_amount != null ? numberToCurrencyInput(current.override_amount) : "");
       setRemindOn(current?.override_remind_on ?? "");
+      if (current && (current.override_skip || current.override_amount != null || current.override_remind_on)) setShowExceptions(true);
     });
 
   useEffect(() => {
@@ -51,13 +56,26 @@ export function CustomerBotSection({ customer }: { customer: Customer }) {
   if (failed) return null;
   if (!info) {
     return (
-      <div className="flex items-center gap-2 py-2 text-sm text-muted-foreground">
-        <Loader2 className="size-3.5 animate-spin" /> Carregando regras do bot…
-      </div>
+      <DetailSection title="Bot de WhatsApp" icon={Bot}>
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="size-3.5 animate-spin" /> Carregando regras do bot…
+        </div>
+      </DetailSection>
     );
   }
 
   const effectiveOn = mode === "on" || (mode === "default" && info.defaultOn);
+  const saved = info.prefs;
+  const savedCurrent = saved && saved.override_due_date === customer.expires_at ? saved : null;
+  const dirty =
+    mode !== (saved?.reminders ?? "default") ||
+    displayName.trim() !== (saved?.display_name ?? "") ||
+    skip !== (savedCurrent?.override_skip ?? false) ||
+    amount !== (savedCurrent?.override_amount != null ? numberToCurrencyInput(savedCurrent.override_amount) : "") ||
+    remindOn !== (savedCurrent?.override_remind_on ?? "");
+  const exceptions = [skip && "não mandar", !skip && amount && "valor diferente", !skip && remindOn && "dia escolhido"].filter(Boolean) as string[];
+  const shownName = displayName.trim() || info.firstName || "cliente";
+
   const onSave = () =>
     startTransition(async () => {
       const result = await saveCustomerBotPrefs({
@@ -73,74 +91,138 @@ export function CustomerBotSection({ customer }: { customer: Customer }) {
       await load();
     });
 
+  const status = !effectiveOn ? (
+    <Badge variant="outline">Não recebe lembretes</Badge>
+  ) : !info.hasPhone ? (
+    <Badge variant="warning">Sem WhatsApp no cadastro</Badge>
+  ) : skip ? (
+    <Badge variant="warning">Pula este vencimento</Badge>
+  ) : (
+    <Badge variant="success">Recebe lembretes</Badge>
+  );
+
   return (
-    <div className="space-y-3">
-      <h3 className="flex items-center gap-2 text-sm font-semibold">
-        <Bot className="size-4" /> Bot de WhatsApp
-      </h3>
-      {!info.remindersEnabled && <p className="text-xs text-muted-foreground">Os lembretes automáticos estão desligados na tela Bot. As regras abaixo valem quando ligar.</p>}
+    <DetailSection title="Bot de WhatsApp" icon={Bot} aside={status}>
+      <div className="space-y-4">
+        {!info.remindersEnabled && (
+          <p className="rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">Os lembretes estão desligados na tela Bot. Estas regras passam a valer quando ligar.</p>
+        )}
 
-      <div className="space-y-1.5">
-        <div className="text-sm">Lembretes de renovação</div>
-        <Segmented<Mode>
-          name="Lembretes de renovação"
-          size="sm"
-          value={mode}
-          onChange={setMode}
-          options={[
-            { value: "default", label: "Padrão", hint: info.defaultOn ? "recebe (pagante)" : "não recebe (família/revenda)" },
-            { value: "on", label: "Sempre" },
-            { value: "off", label: "Nunca", hint: "cobramos no particular" },
-          ]}
-        />
-        {effectiveOn && !info.hasPhone && <p className="text-xs text-warning">Sem WhatsApp válido no cadastro: o lembrete não sai.</p>}
-      </div>
-
-      <label className="block space-y-1 text-sm">
-        <span>Como chamar nas mensagens</span>
-        <Input value={displayName} maxLength={40} placeholder={info.firstName || "Primeiro nome do cadastro"} onChange={(e) => setDisplayName(e.target.value)} />
-        <span className="block text-xs text-muted-foreground">Vazio = primeiro nome do cadastro ({info.firstName || "—"}).</span>
-      </label>
-
-      {effectiveOn && (
-        <div className="space-y-2 rounded-lg border border-border p-3">
-          <div className="text-sm font-medium">Só neste vencimento ({formatDateBR(customer.expires_at)})</div>
-          <CheckRow id={`bot-skip-${customer.id}`} checked={skip} onChange={setSkip} tone="warning">
-            Não mandar lembrete neste vencimento
-          </CheckRow>
-          {!skip && (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="space-y-1 text-sm">
-                <span>Valor diferente</span>
-                <MoneyInput id={`bot-amount-${customer.id}`} value={amount} onChange={setAmount} placeholder={numberToCurrencyInput(customer.plan_value)} />
-              </label>
-              <label className="space-y-1 text-sm">
-                <span>Mandar só no dia</span>
-                <Input type="date" min={getTodayISO()} value={remindOn} onChange={(e) => setRemindOn(e.target.value)} />
-              </label>
-            </div>
-          )}
-          <p className="text-xs text-muted-foreground">Quando o cliente renovar, estas exceções deixam de valer sozinhas.</p>
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <div className="text-xs text-muted-foreground">Lembretes de renovação</div>
+            <Segmented<Mode>
+              name="Lembretes de renovação"
+              size="sm"
+              value={mode}
+              onChange={setMode}
+              options={[
+                { value: "default", label: "Padrão", hint: info.defaultOn ? "recebe" : "não recebe" },
+                { value: "on", label: "Sempre" },
+                { value: "off", label: "Nunca", hint: "cobramos no particular" },
+              ]}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor={`bot-name-${customer.id}`} className="text-xs text-muted-foreground">
+              Nome nas mensagens
+            </label>
+            <Input
+              className="sm:max-w-xs"
+              id={`bot-name-${customer.id}`}
+              value={displayName}
+              maxLength={40}
+              placeholder={info.firstName || "Primeiro nome do cadastro"}
+              onChange={(e) => setDisplayName(e.target.value)}
+            />
+            <p className="truncate text-xs text-subtle-foreground">
+              Vai sair: <span className="text-foreground">“Olá {shownName}!…”</span>
+            </p>
+          </div>
         </div>
-      )}
 
-      {info.next.length > 0 && (
-        <div className="text-xs text-muted-foreground">
-          Próximos lembretes:{" "}
-          {info.next.map((n, i) => (
-            <span key={`${n.date}-${n.key}`}>
-              {i > 0 && " · "}
-              {formatDateBR(n.date)} ({TEMPLATE_LABEL[n.key].toLowerCase()}
-              {n.skip ? `, não sai: ${SKIP_LABEL[n.skip]}` : ""})
+        {effectiveOn && (
+          <div className="rounded-lg border border-border">
+            <button
+              type="button"
+              onClick={() => setShowExceptions((v) => !v)}
+              aria-expanded={showExceptions}
+              className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-sm"
+            >
+              <CalendarCog className="size-4 text-subtle-foreground" strokeWidth={1.75} />
+              <span className="font-medium">Exceções do vencimento {formatDateBR(customer.expires_at)}</span>
+              {exceptions.length > 0 ? <Badge variant="accent">{exceptions.join(" · ")}</Badge> : <span className="text-xs text-subtle-foreground">nenhuma</span>}
+              <ChevronDown className={cn("ml-auto size-4 text-muted-foreground transition-transform", showExceptions && "rotate-180")} />
+            </button>
+            {showExceptions && (
+              <div className="space-y-3 border-t border-border px-3 py-3">
+                <CheckRow id={`bot-skip-${customer.id}`} checked={skip} onChange={setSkip} tone="warning">
+                  Não mandar lembrete neste vencimento
+                  <span className="block text-xs text-muted-foreground">Ex.: não vamos cobrar este mês.</span>
+                </CheckRow>
+                {!skip && (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <label htmlFor={`bot-amount-${customer.id}`} className="text-xs text-muted-foreground">
+                        Valor na mensagem
+                      </label>
+                      <MoneyInput id={`bot-amount-${customer.id}`} value={amount} onChange={setAmount} placeholder={numberToCurrencyInput(customer.plan_value)} />
+                      <p className="text-xs text-subtle-foreground">Vazio = valor do plano.</p>
+                    </div>
+                    <div className="space-y-1.5">
+                      <label htmlFor={`bot-date-${customer.id}`} className="text-xs text-muted-foreground">
+                        Mandar só no dia
+                      </label>
+                      <Input id={`bot-date-${customer.id}`} type="date" min={getTodayISO()} value={remindOn} onChange={(e) => setRemindOn(e.target.value)} />
+                      <p className="text-xs text-subtle-foreground">Vazio = datas normais.</p>
+                    </div>
+                  </div>
+                )}
+                <p className="text-xs text-subtle-foreground">Quando o cliente renovar, as exceções deixam de valer sozinhas.</p>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="min-w-0 space-y-1.5">
+            <div className="text-xs text-muted-foreground">Próximos lembretes</div>
+            {info.next.length === 0 ? (
+              <p className="text-xs text-subtle-foreground">Nenhum nos próximos 60 dias.</p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {info.next.map((n) => (
+                  <span
+                    key={`${n.date}-${n.key}`}
+                    title={n.skip ? `Não sai: ${SKIP_LABEL[n.skip]}` : TEMPLATE_LABEL[n.key]}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs",
+                      n.skip ? "border-dashed border-border text-subtle-foreground line-through" : "border-border bg-background text-foreground",
+                    )}
+                  >
+                    {n.key === "reminder_after" ? (
+                      <CalendarClock className="size-3 text-warning" strokeWidth={1.75} />
+                    ) : (
+                      <BellRing className="size-3 text-primary-ink" strokeWidth={1.75} />
+                    )}
+                    {formatDateBR(n.date).slice(0, 5)} · {n.key === "reminder_after" ? "depois" : "antes"}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+          {dirty || pending ? (
+            <Button size="sm" onClick={onSave} disabled={pending}>
+              {pending && <Loader2 className="size-3.5 animate-spin" />}
+              Salvar regras do bot
+            </Button>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 text-xs text-subtle-foreground">
+              <Check className="size-3.5" /> Regras salvas
             </span>
-          ))}
+          )}
         </div>
-      )}
-
-      <Button size="sm" onClick={onSave} disabled={pending}>
-        {pending && <Loader2 className="size-3.5 animate-spin" />}
-        Salvar regras do bot
-      </Button>
-    </div>
+      </div>
+    </DetailSection>
   );
 }

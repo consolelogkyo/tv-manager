@@ -1,13 +1,14 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
-import { CalendarClock, Coins, HandCoins, Pencil, Trash2 } from "lucide-react";
+import { CalendarClock, Coins, HandCoins, History, Pencil, StickyNote, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { deleteSale, deleteUsage } from "@/app/actions/finance";
 import { CancelButton } from "@/components/customers/cancel-button";
 import { CopyMacButton } from "@/components/customers/copy-mac-button";
 import { CustomerBotSection } from "@/components/customers/customer-bot-section";
 import { DeleteButton } from "@/components/customers/delete-button";
+import { DetailSection } from "@/components/customers/detail-section";
 import { RenewButton } from "@/components/customers/renew-dialog";
 import { StatusBadge } from "@/components/customers/status-badge";
 import type { EnrichedCustomer } from "@/components/customers/types";
@@ -26,11 +27,23 @@ import { CHARGE_LABEL, USAGE_KIND_LABEL } from "@/lib/labels";
 import type { CreditUsage, Sale, UserRole } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
+/** Dado em destaque: rótulo pequeno, valor grande, complemento embaixo. */
+function Fact({ label, value, sub, tone }: { label: string; value: React.ReactNode; sub?: React.ReactNode; tone?: "warning" | "danger" }) {
   return (
-    <div className="flex items-start justify-between gap-4 py-2 text-sm">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="text-right">{children}</span>
+    <div className="min-w-0 rounded-lg border border-border bg-background px-3 py-2.5">
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className="mt-0.5 truncate text-base font-semibold tabular-nums">{value}</div>
+      {sub && <div className={cn("mt-0.5 text-xs", tone === "warning" ? "text-warning" : tone === "danger" ? "text-destructive" : "text-subtle-foreground")}>{sub}</div>}
+    </div>
+  );
+}
+
+/** Par rótulo/valor em coluna (contato e aparelho). */
+function Info({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="min-w-0 space-y-1">
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className="text-sm">{children}</div>
     </div>
   );
 }
@@ -119,57 +132,94 @@ export function CustomerDetailsDialog({
               </div>
             )}
 
-            <div className="grid gap-x-8 sm:grid-cols-2">
-              <div className="divide-y divide-border">
-                <Row label="Vencimento">{formatDateBR(customer.expires_at)}</Row>
-                {isAdmin && <Row label="Painel">{customer.panel ? customer.panel.name : <span className="text-warning">Sem painel</span>}</Row>}
-                {isAdmin && <Row label="Válido no painel até">{customer.panel_expires_at ? formatDateBR(customer.panel_expires_at) : "—"}</Row>}
-                <Row label="Plano">
-                  {customer.is_internal ? "Família" : `${formatCurrency(customer.plan_value)} · ${period}`} · {plural(customer.screens, "tela", "telas")}
-                </Row>
-              </div>
-              <div className="divide-y divide-border">
-                <Row label="WhatsApp">
-                  <WhatsAppLink customer={customer} />
-                </Row>
-                <Row label="MAC">
-                  <CopyMacButton value={customer.mac_address} />
-                </Row>
-                <Row label="App">{customer.app_name || "—"}</Row>
-                {isAdmin && <Row label="Rende por mês">{formatCurrency(monthlyNetValue(customer))}</Row>}
-              </div>
+            <div className={cn("grid gap-2", isAdmin ? "sm:grid-cols-3" : "sm:grid-cols-2")}>
+              <Fact
+                label="Vencimento"
+                value={formatDateBR(customer.expires_at)}
+                sub={customer.canceled_at ? "cancelado" : describeDays(customer.days).toLowerCase()}
+                tone={customer.status === "expired" ? "danger" : customer.status === "expiring" ? "warning" : undefined}
+              />
+              {isAdmin && (
+                <Fact
+                  label="Painel"
+                  value={customer.panel ? customer.panel.name : <span className="text-warning">Sem painel</span>}
+                  sub={customer.panel_expires_at ? `no painel até ${formatDateBR(customer.panel_expires_at)}` : "sem validade no painel"}
+                  tone={customer.needsPanelRenewal ? "warning" : undefined}
+                />
+              )}
+              <Fact
+                label="Plano"
+                value={customer.is_internal ? "Família" : formatCurrency(customer.plan_value)}
+                sub={
+                  <>
+                    {period} · {plural(customer.screens, "tela", "telas")}
+                    {isAdmin && !customer.is_internal && <> · rende {formatCurrency(monthlyNetValue(customer))}/mês</>}
+                  </>
+                }
+              />
             </div>
-            {customer.notes && <p className="rounded-lg bg-muted/50 px-3 py-2 text-sm whitespace-pre-wrap text-muted-foreground">{customer.notes}</p>}
+
+            <div className="grid gap-4 rounded-xl border border-border bg-white/[0.02] px-4 py-3 sm:grid-cols-3">
+              <Info label="WhatsApp">
+                <WhatsAppLink customer={customer} />
+              </Info>
+              <Info label="App">{customer.app_name || <span className="text-subtle-foreground">—</span>}</Info>
+              <Info label="MAC">
+                <CopyMacButton value={customer.mac_address} />
+              </Info>
+              {customer.notes && (
+                <div className="space-y-1 border-t border-border pt-3 sm:col-span-3">
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <StickyNote className="size-3.5" strokeWidth={1.75} /> Observações
+                  </div>
+                  <p className="text-sm whitespace-pre-wrap text-muted-foreground">{customer.notes}</p>
+                </div>
+              )}
+            </div>
 
             {isAdmin && !customer.canceled_at && <CustomerBotSection key={customer.id} customer={customer} />}
 
             {isAdmin && (
-              <section className="space-y-3">
-                <div className="flex items-end justify-between gap-3">
-                  <h3 className="text-sm font-semibold">Histórico</h3>
-                  <p className="text-xs text-muted-foreground">
-                    Recebido {formatCurrency(totals.paid)} · créditos {formatCurrency(totals.cost)} ·{" "}
-                    <span className={cn("font-medium", totals.margin >= 0 ? "text-success" : "text-destructive")}>sobrou {formatCurrency(totals.margin)}</span>
-                  </p>
+              <DetailSection title="Histórico" icon={History}>
+                <div className="mb-3 grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-lg bg-background px-2 py-2">
+                    <div className="text-sm font-semibold tabular-nums">{formatCurrency(totals.paid)}</div>
+                    <div className="text-[11px] text-muted-foreground">recebido</div>
+                  </div>
+                  <div className="rounded-lg bg-background px-2 py-2">
+                    <div className="text-sm font-semibold tabular-nums">{formatCurrency(totals.cost)}</div>
+                    <div className="text-[11px] text-muted-foreground">em créditos</div>
+                  </div>
+                  <div className="rounded-lg bg-background px-2 py-2">
+                    <div className={cn("text-sm font-semibold tabular-nums", totals.margin >= 0 ? "text-success" : "text-destructive")}>{formatCurrency(totals.margin)}</div>
+                    <div className="text-[11px] text-muted-foreground">sobrou</div>
+                  </div>
                 </div>
                 {timeline.length === 0 ? (
                   <p className="rounded-lg border border-dashed border-border px-3 py-6 text-center text-sm text-muted-foreground">
                     Nada lançado ainda. Use “Lançar pagamento” para registrar o histórico antigo.
                   </p>
                 ) : (
-                  <ol className="relative space-y-1 border-l border-border pl-4">
+                  <ol className="-mx-2 divide-y divide-border">
                     {timeline.map((item) =>
                       item.type === "sale" ? (
-                        <li key={`s-${item.sale.id}`} className="group relative rounded-lg px-2 py-2 hover:bg-white/[0.03]">
-                          <span className="absolute top-3.5 -left-[21px] size-2.5 rounded-full border-2 border-card bg-chart-1" aria-hidden="true" />
-                          <div className="flex flex-wrap items-center gap-2 text-sm">
-                            <span className="text-subtle-foreground tabular-nums">{formatDateBR(item.sale.paid_at)}</span>
-                            <span className="font-medium">{item.sale.kind === "new" ? "Entrada" : "Renovação"}</span>
-                            <Badge variant={item.sale.charge_type === "paid" ? "accent" : "default"}>{CHARGE_LABEL[item.sale.charge_type]}</Badge>
-                            <span className="text-muted-foreground">
-                              {item.sale.months} {item.sale.months === 1 ? "mês" : "meses"} · até {formatDateBR(item.sale.service_end)}
-                            </span>
-                            <span className="ml-auto font-medium tabular-nums">{formatCurrency(item.sale.gross_amount)}</span>
+                        <li key={`s-${item.sale.id}`} className="group flex items-start gap-3 px-2 py-2.5">
+                          <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-chart-1/15 text-chart-1">
+                            <HandCoins className="size-3.5" strokeWidth={1.75} />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2 text-sm">
+                              <span className="font-medium">{item.sale.kind === "new" ? "Entrada" : "Renovação"}</span>
+                              <Badge variant={item.sale.charge_type === "paid" ? "accent" : "default"}>{CHARGE_LABEL[item.sale.charge_type]}</Badge>
+                            </div>
+                            <p className="text-xs text-muted-foreground tabular-nums">
+                              {formatDateBR(item.sale.paid_at)} · {item.sale.months} {item.sale.months === 1 ? "mês" : "meses"} · até {formatDateBR(item.sale.service_end)}
+                            </p>
+                            {item.sale.commission_amount > 0 && <p className="text-xs text-muted-foreground">Comissão {formatCurrency(item.sale.commission_amount)}</p>}
+                            {item.sale.notes && <p className="text-xs text-subtle-foreground">{item.sale.notes}</p>}
+                          </div>
+                          <div className="flex shrink-0 flex-row-reverse items-center gap-1">
+                            <span className="text-sm font-medium tabular-nums">{formatCurrency(item.sale.gross_amount)}</span>
                             <span className="flex gap-0.5 opacity-60 group-hover:opacity-100">
                               <Button size="icon-sm" variant="ghost" aria-label="Corrigir pagamento" onClick={() => setSaleDialog({ open: true, sale: item.sale })}>
                                 <Pencil />
@@ -187,8 +237,6 @@ export function CustomerDetailsDialog({
                               </Button>
                             </span>
                           </div>
-                          {item.sale.commission_amount > 0 && <p className="text-xs text-muted-foreground">Comissão {formatCurrency(item.sale.commission_amount)}</p>}
-                          {item.sale.notes && <p className="text-xs text-muted-foreground">{item.sale.notes}</p>}
                         </li>
                       ) : (
                         <UsageItem
@@ -204,7 +252,7 @@ export function CustomerDetailsDialog({
                     )}
                   </ol>
                 )}
-              </section>
+              </DetailSection>
             )}
 
             <div className="flex flex-wrap gap-2 border-t border-border pt-4">
@@ -227,20 +275,23 @@ export function CustomerDetailsDialog({
 
 function UsageItem({ usage, pending, onEdit, onDelete }: { usage: UsageWithCost; pending: boolean; onEdit: () => void; onDelete: () => void }) {
   return (
-    <li className="group relative rounded-lg px-2 py-2 hover:bg-white/[0.03]">
-      <span className="absolute top-3.5 -left-[21px] size-2.5 rounded-full border-2 border-card bg-chart-2" aria-hidden="true" />
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <span className="text-subtle-foreground tabular-nums">{formatDateBR(usage.used_at)}</span>
-        <span className="inline-flex items-center gap-1">
-          <Coins className="size-3.5 text-subtle-foreground" strokeWidth={1.75} />
-          {plural(usage.credits, "crédito", "créditos")} · {USAGE_KIND_LABEL[usage.kind]}
-        </span>
-        <span className="text-muted-foreground">
-          {usage.panelName}
-          {usage.panel_expires_at && ` · até ${formatDateBR(usage.panel_expires_at)}`}
-        </span>
-        {usage.noStock && <Badge variant="warning">sem estoque</Badge>}
-        <span className="ml-auto text-muted-foreground tabular-nums">− {formatCurrency(usage.totalCost)}</span>
+    <li className="group flex items-start gap-3 px-2 py-2.5">
+      <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-chart-2/15 text-chart-2">
+        <Coins className="size-3.5" strokeWidth={1.75} />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="font-medium">{plural(usage.credits, "crédito gasto", "créditos gastos")}</span>
+          <span className="text-muted-foreground">{USAGE_KIND_LABEL[usage.kind]}</span>
+          {usage.noStock && <Badge variant="warning">sem estoque</Badge>}
+        </div>
+        <p className="text-xs text-muted-foreground tabular-nums">
+          {formatDateBR(usage.used_at)} · {usage.panelName}
+          {usage.panel_expires_at && ` · no painel até ${formatDateBR(usage.panel_expires_at)}`}
+        </p>
+      </div>
+      <div className="flex shrink-0 flex-row-reverse items-center gap-1">
+        <span className="text-sm text-muted-foreground tabular-nums">− {formatCurrency(usage.totalCost)}</span>
         <span className="flex gap-0.5 opacity-60 group-hover:opacity-100">
           <Button size="icon-sm" variant="ghost" aria-label="Corrigir consumo" onClick={onEdit}>
             <Pencil />

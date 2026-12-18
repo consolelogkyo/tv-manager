@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { CalendarCheck, Loader2, RefreshCw } from "lucide-react";
+import { useEffect, useRef, useState, useTransition } from "react";
+import { ArrowRight, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { renewCustomer } from "@/app/actions/customers";
 import type { EnrichedCustomer } from "@/components/customers/types";
 import { ConsumeFields, emptyConsume } from "@/components/finance/consume-fields";
-import { CheckRow, MoneyInput, Segmented, Summary } from "@/components/forms/fields";
+import { CheckRow, FormStep, MoneyInput, Segmented } from "@/components/forms/fields";
+import { useOptionalLedger } from "@/components/finance/ledger-context";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FormField } from "@/components/ui/form-field";
@@ -23,7 +24,7 @@ import {
   type RenewScreens,
 } from "@/lib/business";
 import { addMonthsISO, formatDateBR, getTodayISO } from "@/lib/date";
-import { formatCurrency, numberToCurrencyInput, parseCurrency } from "@/lib/format";
+import { formatCurrency, numberToCurrencyInput, parseCurrency, plural } from "@/lib/format";
 import type { ChargeType, UserRole } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import type { ConsumeValues } from "@/lib/validations";
@@ -48,6 +49,7 @@ export function RenewDialog({
   userRole: UserRole;
 }) {
   const isAdmin = userRole === "admin";
+  const ledger = useOptionalLedger();
   const today = getTodayISO();
   const [pending, startTransition] = useTransition();
 
@@ -102,13 +104,7 @@ export function RenewDialog({
   const net = Math.max(0, gross - commission);
   const isFree = chargeType !== "paid";
 
-  const summary = useMemo(
-    () => [
-      `Vencimento: ${formatDateBR(customer.expires_at)} → ${formatDateBR(newExpires)}`,
-      isFree ? `${chargeType === "family" ? "Família" : "Cortesia"}: sem receita` : `Entra no caixa: ${formatCurrency(net)}${commission ? ` (já sem ${formatCurrency(commission)} de comissão)` : ""}`,
-    ],
-    [customer.expires_at, newExpires, isFree, chargeType, net, commission],
-  );
+  const consumePanel = ledger?.panels.find((p) => p.id === consume.panel_id) ?? null;
 
   function submit() {
     startTransition(async () => {
@@ -149,22 +145,46 @@ export function RenewDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="-mx-1 space-y-4 overflow-y-auto px-1">
-          <div className="space-y-1.5">
-            <p className="text-sm font-medium">Período</p>
-            <Segmented
-              name="Período"
-              value={months}
-              onChange={setMonths}
-              options={RENEW_MONTH_OPTIONS.map((m) => ({ value: m, label: RENEW_PERIOD_META[m].label }))}
-            />
+        <div className="-mx-1 space-y-6 overflow-y-auto px-1">
+          {/* Resultado ao vivo: o que muda ao confirmar. */}
+          <div className="grid gap-2 sm:grid-cols-2">
+            <div className="rounded-lg border border-primary/30 bg-primary/10 px-3 py-2.5">
+              <div className="text-xs text-muted-foreground">Novo vencimento</div>
+              <div className="mt-0.5 flex flex-wrap items-baseline gap-x-2 tabular-nums">
+                <span className="text-sm text-subtle-foreground line-through">{formatDateBR(customer.expires_at)}</span>
+                <ArrowRight className="size-3.5 self-center text-subtle-foreground" />
+                <span className="text-base font-semibold">{formatDateBR(newExpires)}</span>
+              </div>
+              <div className="mt-0.5 text-xs text-subtle-foreground">
+                +{months === 1 ? "1 mês" : `${months} meses`} a partir {base === "expiry" ? "do vencimento anterior" : "do pagamento"}
+              </div>
+            </div>
+            <div className="rounded-lg border border-border bg-background px-3 py-2.5">
+              <div className="text-xs text-muted-foreground">{isFree ? "Sem receita" : "Entra no caixa"}</div>
+              <div className="mt-0.5 text-base font-semibold tabular-nums">{isFree ? (chargeType === "family" ? "Família" : "Cortesia") : formatCurrency(net)}</div>
+              <div className="mt-0.5 text-xs text-subtle-foreground">
+                {commission ? `já sem ${formatCurrency(commission)} de comissão` : isAdmin && consume.enabled && consumePanel ? `${plural(consume.credits, "crédito", "créditos")} no ${consumePanel.name}` : "pagamento em " + formatDateBR(paidAt)}
+              </div>
+            </div>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
+          <FormStep step={1} title="Plano">
+            <div className="space-y-1.5">
+              <p className="text-sm font-medium">Período</p>
+              <Segmented
+                name="Período"
+                value={months}
+                onChange={setMonths}
+                options={RENEW_MONTH_OPTIONS.map((m) => ({ value: m, label: RENEW_PERIOD_META[m].label }))}
+              />
+            </div>
             <div className="space-y-1.5">
               <p className="text-sm font-medium">Telas</p>
               <Segmented name="Telas" value={screens} onChange={setScreens} options={RENEW_SCREEN_OPTIONS.map((s) => ({ value: s, label: `${s} tela${s > 1 ? "s" : ""}` }))} />
             </div>
+          </FormStep>
+
+          <FormStep step={2} title="Pagamento">
             {isAdmin && (
               <div className="space-y-1.5">
                 <p className="text-sm font-medium">Cobrança</p>
@@ -180,70 +200,64 @@ export function RenewDialog({
                 />
               </div>
             )}
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <FormField label="Valor recebido" htmlFor="renew-amount">
-              <MoneyInput
-                id="renew-amount"
-                value={isFree ? "0,00" : amount}
-                disabled={isFree}
-                onChange={(v) => {
-                  setAmount(v);
-                  setAmountTouched(true);
-                }}
+            <div className="grid gap-4 sm:grid-cols-2">
+              <FormField label="Valor recebido" htmlFor="renew-amount">
+                <MoneyInput
+                  id="renew-amount"
+                  value={isFree ? "0,00" : amount}
+                  disabled={isFree}
+                  onChange={(v) => {
+                    setAmount(v);
+                    setAmountTouched(true);
+                  }}
+                />
+              </FormField>
+              <FormField label="Data do pagamento" htmlFor="renew-paid-at">
+                <Input id="renew-paid-at" type="date" value={paidAt} max={today} onChange={(e) => setPaidAt(e.target.value || today)} />
+              </FormField>
+            </div>
+            <div className="space-y-1.5">
+              <p className="text-sm font-medium">O novo vencimento conta a partir de</p>
+              <Segmented
+                name="Base do novo vencimento"
+                value={base}
+                onChange={setBase}
+                options={[
+                  { value: "expiry", label: "Vencimento anterior", hint: `${formatDateBR(customer.expires_at)} → ${formatDateBR(addMonthsISO(customer.expires_at, months))}` },
+                  { value: "today", label: "Data do pagamento", hint: `${formatDateBR(paidAt)} → ${formatDateBR(addMonthsISO(paidAt, months))}` },
+                ]}
               />
-            </FormField>
-            <FormField label="Data do pagamento" htmlFor="renew-paid-at">
-              <Input id="renew-paid-at" type="date" value={paidAt} max={today} onChange={(e) => setPaidAt(e.target.value || today)} />
-            </FormField>
-          </div>
-
-          <div className="space-y-1.5">
-            <p className="text-sm font-medium">Novo vencimento conta a partir de</p>
-            <Segmented
-              name="Base do novo vencimento"
-              value={base}
-              onChange={setBase}
-              options={[
-                { value: "expiry", label: `Vencimento anterior (${formatDateBR(customer.expires_at)})`, hint: `→ ${formatDateBR(addMonthsISO(customer.expires_at, months))}` },
-                { value: "today", label: "Data do pagamento", hint: `→ ${formatDateBR(addMonthsISO(paidAt, months))}` },
-              ]}
-            />
-          </div>
+            </div>
+          </FormStep>
 
           {isAdmin && (
-            <ConsumeFields
-              idPrefix="renew-consume"
-              value={consume}
-              onChange={setConsume}
-              screens={screens}
-              serviceMonths={months}
-              usedAt={paidAt}
-              panelBase={panelBase}
-            />
+            <FormStep step={3} title="Painel">
+              <ConsumeFields
+                idPrefix="renew-consume"
+                value={consume}
+                onChange={setConsume}
+                screens={screens}
+                serviceMonths={months}
+                usedAt={paidAt}
+                panelBase={panelBase}
+                title="Gastou crédito nesta renovação"
+                plain
+              />
+            </FormStep>
           )}
 
-          {!isFree && (
-            <CheckRow id="renew-update-plan" checked={updatePlan} onChange={setUpdatePlan}>
-              Salvar {formatCurrency(gross)} · {RENEW_PERIOD_META[months].label.toLowerCase()} como plano atual do cliente
-            </CheckRow>
-          )}
-
-          {isAdmin && (
-            <FormField label="Observação" htmlFor="renew-notes" optional>
-              <Input id="renew-notes" value={notes} maxLength={300} onChange={(e) => setNotes(e.target.value)} placeholder="Ex.: pagou metade em dinheiro" />
-            </FormField>
-          )}
-
-          <Summary tone="accent">
-            {summary.map((line) => (
-              <p key={line} className="flex items-center gap-2">
-                <CalendarCheck className="size-3.5 shrink-0 text-primary-ink" strokeWidth={1.75} />
-                {line}
-              </p>
-            ))}
-          </Summary>
+          <FormStep step={isAdmin ? 4 : 3} title="Detalhes">
+            {!isFree && (
+              <CheckRow id="renew-update-plan" checked={updatePlan} onChange={setUpdatePlan}>
+                Salvar {formatCurrency(gross)} · {RENEW_PERIOD_META[months].label.toLowerCase()} como plano atual do cliente
+              </CheckRow>
+            )}
+            {isAdmin && (
+              <FormField label="Observação" htmlFor="renew-notes" optional>
+                <Input id="renew-notes" value={notes} maxLength={300} onChange={(e) => setNotes(e.target.value)} placeholder="Ex.: pagou metade em dinheiro" />
+              </FormField>
+            )}
+          </FormStep>
         </div>
 
         <DialogFooter>

@@ -137,3 +137,54 @@ export function Summary({ children, tone = "default", className }: { children: R
 export function fieldError(errors: Record<string, string[] | undefined> | undefined, key: string): string | undefined {
   return errors?.[key]?.[0];
 }
+
+/** Interruptor liga/desliga com rótulo e descrição opcional. */
+export function SwitchRow({
+  id,
+  checked,
+  onChange,
+  label,
+  description,
+}: {
+  id: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  label: React.ReactNode;
+  description?: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <label htmlFor={id} className="min-w-0 cursor-pointer text-sm">
+        <span className="font-medium">{label}</span>
+        {description && <span className="block text-xs text-muted-foreground">{description}</span>}
+      </label>
+      <button
+        id={id}
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        onClick={() => onChange(!checked)}
+        className={cn(
+          "relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors",
+          checked ? "border-primary bg-primary" : "border-input bg-muted",
+        )}
+      >
+        <span className={cn("inline-block size-3.5 rounded-full bg-white shadow transition-transform", checked ? "translate-x-[18px]" : "translate-x-[2px]")} />
+      </button>
+    </div>
+  );
+}
+
+/** Etapa de formulário: número, título e conteúdo recuado. */
+export function FormStep({ step, title, aside, children }: { step: number; title: string; aside?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <section className="space-y-3">
+      <header className="flex items-center gap-2.5">
+        <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/15 text-xs font-semibold text-primary-ink tabular-nums">{step}</span>
+        <h3 className="text-sm font-semibold">{title}</h3>
+        {aside && <div className="ml-auto text-xs text-muted-foreground">{aside}</div>}
+      </header>
+      <div className="space-y-4 sm:pl-[34px]">{children}</div>
+    </section>
+  );
+}

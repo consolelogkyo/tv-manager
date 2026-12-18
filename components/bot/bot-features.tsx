@@ -3,7 +3,7 @@
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { BellRing, CalendarClock, Clock, Inbox, Loader2 } from "lucide-react";
+import { BellRing, CalendarClock, ChevronDown, Clock, Inbox, Loader2 } from "lucide-react";
 import { saveBotFeatures, saveBotTemplate, type BotPageData } from "@/app/actions/bot";
 import { CheckRow, Summary } from "@/components/forms/fields";
 import { Badge } from "@/components/ui/badge";
@@ -13,7 +13,8 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { PLACEHOLDERS, renderTemplate, sampleVars, SKIP_LABEL, TEMPLATE_LABEL, TEMPLATE_MAX, templateError, type BotTemplate } from "@/lib/bot/reminders";
-import { getTodayISO } from "@/lib/date";
+import { addDaysISO, getTodayISO } from "@/lib/date";
+import { cn } from "@/lib/utils";
 
 const dateTime = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
 const dayMonth = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
@@ -251,50 +252,136 @@ function TemplateCard({ template }: { template: BotTemplate }) {
 }
 
 /** Coluna da direita: quem recebe lembrete nos próximos 7 dias. */
+const weekdayFmt = new Intl.DateTimeFormat("pt-BR", { weekday: "short", timeZone: "UTC" });
+
+function dayLabel(iso: string, today: string): { main: string; sub: string } {
+  const d = new Date(`${iso}T12:00:00Z`);
+  const wd = weekdayFmt.format(d).replace(".", "");
+  const diff = Math.round((d.getTime() - new Date(`${today}T12:00:00Z`).getTime()) / 86_400_000);
+  if (diff === 0) return { main: "Hoje", sub: `${wd} ${dayMonth(iso)}` };
+  if (diff === 1) return { main: "Amanhã", sub: `${wd} ${dayMonth(iso)}` };
+  return { main: wd.charAt(0).toUpperCase() + wd.slice(1), sub: dayMonth(iso) };
+}
+
+type Upcoming = BotPageData["upcoming"][number];
+
+/** Lembretes dos próximos 7 dias em linha do tempo: um marco por dia, um cartão por lembrete. */
 export function UpcomingReminders({ data }: { data: BotPageData }) {
   const today = getTodayISO();
-  const groups = useMemo(() => {
-    const map = new Map<string, BotPageData["upcoming"]>();
-    for (const u of data.upcoming) map.set(u.date, [...(map.get(u.date) ?? []), u]);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const days = useMemo(() => {
+    const map = new Map<string, Upcoming[]>();
+    for (let i = 0; i < 7; i++) map.set(addDaysISO(today, i), []);
+    for (const u of data.upcoming) map.get(u.date)?.push(u);
     return [...map.entries()];
-  }, [data.upcoming]);
+  }, [data.upcoming, today]);
+  const going = data.upcoming.filter((u) => !u.skip).length;
+  const skipped = data.upcoming.length - going;
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Próximos lembretes (7 dias)</CardTitle>
+        <CardTitle>Próximos lembretes</CardTitle>
         <CardDescription>
-          {data.settings.reminders_enabled ? `Saem a partir das ${data.settings.reminders_hour}h.` : "Os lembretes estão desligados: esta é só a prévia."}
+          {data.settings.reminders_enabled ? `Próximos 7 dias · saem a partir das ${data.settings.reminders_hour}h.` : "Lembretes desligados: isto é só a prévia dos próximos 7 dias."}
         </CardDescription>
       </CardHeader>
-      <CardContent>
-        {groups.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Nenhum lembrete nos próximos 7 dias.</p>
-        ) : (
-          <div className="space-y-3 text-sm">
-            {groups.map(([date, items]) => (
-              <div key={date}>
-                <div className="mb-1 text-xs font-semibold text-muted-foreground">{date === today ? "Hoje" : dayMonth(date)}</div>
-                <ul className="space-y-1">
-                  {items.map((u) => (
-                    <li key={`${u.customerId}-${u.key}`} className="flex flex-wrap items-center gap-2">
-                      <span className={u.skip ? "text-muted-foreground line-through" : "text-foreground"}>{u.customerName}</span>
-                      <Badge variant="outline">{TEMPLATE_LABEL[u.key]}</Badge>
-                      {u.skip && <span className="text-xs text-muted-foreground">{SKIP_LABEL[u.skip]}</span>}
-                      {u.text && (
-                        <details className="basis-full text-xs text-muted-foreground">
-                          <summary className="cursor-pointer">Ver mensagem</summary>
-                          <pre className="mt-1 font-sans whitespace-pre-wrap">{u.text}</pre>
-                        </details>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
+      <CardContent className="space-y-4">
+        <div className="grid grid-cols-2 gap-2">
+          <div className="rounded-lg border border-border bg-background px-3 py-2">
+            <div className="text-lg font-semibold tabular-nums">{going}</div>
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <span className="size-2 rounded-full bg-success" aria-hidden="true" /> vão sair
+            </div>
           </div>
-        )}
+          <div className="rounded-lg border border-border bg-background px-3 py-2">
+            <div className="text-lg font-semibold tabular-nums">{skipped}</div>
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <span className="size-2 rounded-full bg-subtle-foreground" aria-hidden="true" /> não saem
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+          <span className="inline-flex items-center gap-1.5">
+            <BellRing className="size-3.5 text-primary-ink" strokeWidth={1.75} /> {TEMPLATE_LABEL.reminder_before}
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <CalendarClock className="size-3.5 text-warning" strokeWidth={1.75} /> {TEMPLATE_LABEL.reminder_after}
+          </span>
+        </div>
+
+        <ol className="relative">
+          <span className="absolute top-2 bottom-2 left-[5px] w-px bg-border" aria-hidden="true" />
+          {days.map(([date, items]) => {
+            const label = dayLabel(date, today);
+            return (
+              <li key={date} className="relative pb-4 pl-6 last:pb-0">
+                <span
+                  className={cn(
+                    "absolute top-1.5 left-0 size-[11px] rounded-full border-2 border-card",
+                    items.length ? (date === today ? "bg-primary" : "bg-primary-ink/70") : "bg-muted",
+                  )}
+                  aria-hidden="true"
+                />
+                <div className="flex items-baseline gap-2">
+                  <span className={cn("text-sm font-semibold", !items.length && "text-muted-foreground")}>{label.main}</span>
+                  <span className="text-xs text-subtle-foreground">{label.sub}</span>
+                  {items.length > 0 && <span className="ml-auto text-xs text-muted-foreground tabular-nums">{items.length === 1 ? "1 lembrete" : `${items.length} lembretes`}</span>}
+                </div>
+                {items.length > 0 && (
+                  <ul className="mt-2 space-y-1.5">
+                    {items.map((u) => (
+                      <ReminderItem key={`${u.customerId}-${u.key}`} u={u} open={openId === `${date}-${u.customerId}-${u.key}`} onToggle={(o) => setOpenId(o ? `${date}-${u.customerId}-${u.key}` : null)} />
+                    ))}
+                  </ul>
+                )}
+              </li>
+            );
+          })}
+        </ol>
       </CardContent>
     </Card>
+  );
+}
+
+function ReminderItem({ u, open, onToggle }: { u: Upcoming; open: boolean; onToggle: (open: boolean) => void }) {
+  const after = u.key === "reminder_after";
+  const Icon = after ? CalendarClock : BellRing;
+  return (
+    <li className={cn("rounded-lg border bg-background", u.skip ? "border-dashed border-border" : "border-border")}>
+      <button
+        type="button"
+        onClick={() => u.text && onToggle(!open)}
+        disabled={!u.text}
+        aria-expanded={u.text ? open : undefined}
+        className="flex w-full cursor-pointer items-center gap-2.5 px-2.5 py-2 text-left disabled:cursor-default"
+      >
+        <span
+          className={cn(
+            "flex size-7 shrink-0 items-center justify-center rounded-full",
+            u.skip ? "bg-muted text-subtle-foreground" : after ? "bg-warning/12 text-warning" : "bg-primary/15 text-primary-ink",
+          )}
+        >
+          <Icon className="size-3.5" strokeWidth={1.75} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className={cn("block truncate text-sm font-medium", u.skip && "text-muted-foreground")}>{u.customerName}</span>
+          <span className="block truncate text-xs text-subtle-foreground">{u.skip ? SKIP_LABEL[u.skip] : TEMPLATE_LABEL[u.key]}</span>
+        </span>
+        {u.skip ? (
+          <Badge variant="outline">Não sai</Badge>
+        ) : (
+          <span className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground" title={open ? "Fechar a mensagem" : "Ver a mensagem"}>
+            <ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} />
+          </span>
+        )}
+      </button>
+      {open && u.text && (
+        <div className="px-2.5 pb-2.5">
+          <p className="ml-auto max-w-[92%] rounded-lg rounded-tr-sm bg-[#005c4b] px-3 py-2 text-[13px] leading-relaxed whitespace-pre-wrap text-[#e9edef]">{u.text}</p>
+        </div>
+      )}
+    </li>
   );
 }

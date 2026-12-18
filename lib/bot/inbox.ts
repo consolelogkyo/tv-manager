@@ -148,7 +148,9 @@ export async function sendNotice(
     kind: "client_notice",
     jid: settings.digest_group_jid,
     text,
-    body: `${header} (o texto do cliente não fica salvo)`,
+    // Em produção o histórico guarda o aviso sem o texto do cliente. Na simulação
+    // (local/preview, mensagens de teste) guarda inteiro, para conferir o formato.
+    body: isDryRun() ? text : `${header} (o texto do cliente não fica salvo)`,
     today,
     runId: null,
     sentBy: null,
