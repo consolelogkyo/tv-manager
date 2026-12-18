@@ -4,12 +4,13 @@ import { useEffect, useState, useTransition } from "react";
 import { BellRing, Bot, Check, CalendarClock, CalendarCog, ChevronDown, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { getCustomerBotInfo, saveCustomerBotPrefs, type CustomerBotInfo } from "@/app/actions/bot";
-import { CheckRow, MoneyInput, Segmented } from "@/components/forms/fields";
+import { CheckRow, MoneyInput, SwitchRow } from "@/components/forms/fields";
 import { DetailSection } from "@/components/customers/detail-section";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SKIP_LABEL, TEMPLATE_LABEL } from "@/lib/bot/reminders";
+import { isInternalCustomer } from "@/lib/business";
 import { formatDateBR, getTodayISO } from "@/lib/date";
 import { numberToCurrencyInput } from "@/lib/format";
 import type { Customer } from "@/lib/types";
@@ -64,11 +65,24 @@ export function CustomerBotSection({ customer }: { customer: Customer }) {
     );
   }
 
+  // "default" segue a regra automática (pagante recebe; família/cortesia e revenda não).
+  // "on"/"off" só existem quando vocês escolhem o contrário da regra.
+  const norm = (m: Mode): Mode => ((m === "on" && info.defaultOn) || (m === "off" && !info.defaultOn) ? "default" : m);
   const effectiveOn = mode === "on" || (mode === "default" && info.defaultOn);
+  const setOn = (on: boolean) => setMode(on === info.defaultOn ? "default" : on ? "on" : "off");
+  const ruleReason = info.defaultOn ? "cliente pagante" : isInternalCustomer(customer) ? "família/cortesia" : "cliente de revendedor";
+  const switchHint =
+    norm(mode) === "default"
+      ? info.defaultOn
+        ? "Automático: cliente pagante recebe."
+        : `Automático: ${ruleReason} não recebe. Ligue para mandar mesmo assim.`
+      : effectiveOn
+        ? `Ligado por vocês, mesmo sendo ${ruleReason}.`
+        : "Desligado por vocês (ex.: cobram no particular).";
   const saved = info.prefs;
   const savedCurrent = saved && saved.override_due_date === customer.expires_at ? saved : null;
   const dirty =
-    mode !== (saved?.reminders ?? "default") ||
+    norm(mode) !== norm(saved?.reminders ?? "default") ||
     displayName.trim() !== (saved?.display_name ?? "") ||
     skip !== (savedCurrent?.override_skip ?? false) ||
     amount !== (savedCurrent?.override_amount != null ? numberToCurrencyInput(savedCurrent.override_amount) : "") ||
@@ -80,7 +94,7 @@ export function CustomerBotSection({ customer }: { customer: Customer }) {
     startTransition(async () => {
       const result = await saveCustomerBotPrefs({
         customer_id: customer.id,
-        reminders: mode,
+        reminders: norm(mode),
         display_name: displayName,
         override_skip: skip,
         override_amount: amount,
@@ -109,19 +123,8 @@ export function CustomerBotSection({ customer }: { customer: Customer }) {
         )}
 
         <div className="space-y-4">
-          <div className="space-y-1.5">
-            <div className="text-xs text-muted-foreground">Lembretes de renovação</div>
-            <Segmented<Mode>
-              name="Lembretes de renovação"
-              size="sm"
-              value={mode}
-              onChange={setMode}
-              options={[
-                { value: "default", label: "Padrão", hint: info.defaultOn ? "recebe" : "não recebe" },
-                { value: "on", label: "Sempre" },
-                { value: "off", label: "Nunca", hint: "cobramos no particular" },
-              ]}
-            />
+          <div className="rounded-lg border border-border bg-background px-3 py-2.5">
+            <SwitchRow id={`bot-reminders-${customer.id}`} checked={effectiveOn} onChange={setOn} label="Mandar lembretes de renovação" description={switchHint} />
           </div>
           <div className="space-y-1.5">
             <label htmlFor={`bot-name-${customer.id}`} className="text-xs text-muted-foreground">
