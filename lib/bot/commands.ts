@@ -22,7 +22,10 @@ export type CommandName =
   | "caixa"
   | "status"
   | "pausar"
-  | "retomar";
+  | "retomar"
+  | "renovei"
+  | "pendentes"
+  | "resolvido";
 
 export type ParsedCommand = { name: CommandName; arg: string } | { name: "unknown"; word: string };
 
@@ -44,7 +47,16 @@ const ALIASES: Record<string, CommandName> = {
   renovacoes: "renovacoes",
   renovacao: "renovacoes",
   renovar: "renovacoes",
-  pendentes: "renovacoes",
+  renovei: "renovei",
+  renovado: "renovei",
+  renovou: "renovei",
+  pendentes: "pendentes",
+  pendente: "pendentes",
+  aguardando: "pendentes",
+  mensagens: "pendentes",
+  resolvido: "resolvido",
+  respondido: "resolvido",
+  respondi: "resolvido",
   cliente: "cliente",
   buscar: "cliente",
   busca: "cliente",
@@ -93,7 +105,7 @@ export function parseDays(arg: string, fallback: number, max: number): number {
 const MAX_TEXT = 3800;
 
 /** Junta as linhas sem passar do limite do WhatsApp; corta com "… e mais N". */
-function fit(header: string[], items: string[], footer: string[] = []): string {
+export function fit(header: string[], items: string[], footer: string[] = []): string {
   const base = [...header, ...footer].join("\n").length;
   const out: string[] = [];
   let size = base;
@@ -111,7 +123,7 @@ function fit(header: string[], items: string[], footer: string[] = []): string {
 
 const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
 
-function panelNameOf(ledger: Ledger, c: Customer): string | null {
+export function panelNameOf(ledger: Ledger, c: Customer): string | null {
   return c.panel_id ? (ledger.panelById.get(c.panel_id)?.name ?? null) : null;
 }
 
@@ -132,6 +144,13 @@ export function helpText(): string {
     "*!cliente nome* — ficha de um cliente (também por telefone)",
     "*!clientes* — resumo da carteira (*!clientes todos* ou *!clientes painel*)",
     "*!caixa* — caixa e resultado do mês",
+    "",
+    "*!renovei nome* — registra a renovação no painel (1 mês, gasta o crédito)",
+    "*!renovei nome > painel* — renova em outro painel e move o cliente",
+    "*!pendentes* — clientes esperando resposta no WhatsApp",
+    "*!resolvido nome* — tira um cliente da lista de espera sem responder",
+    "Para responder um cliente: *responda citando* o aviso dele aqui no grupo.",
+    "",
     "*!status* — situação do bot",
     "*!pausar* / *!retomar* — desliga ou liga o aviso das 9h",
     "*!ajuda* — esta lista",
@@ -245,14 +264,16 @@ function customerCard(ledger: Ledger, c: Customer): string {
   return lines.join("\n");
 }
 
-export function customerText(ledger: Ledger, query: string): string {
+/**
+ * Busca por nome (todas as palavras), telefone (4+ dígitos) ou MAC.
+ * Ativos primeiro; dentro disso, ordem alfabética.
+ */
+export function findCustomers(customers: Customer[], query: string): Customer[] {
   const q = normalize(query);
-  if (q.length < 2) return "Digite o nome (ou parte dele) depois do comando. Exemplo: *!cliente joão*";
-
+  if (q.length < 2) return [];
   const digits = q.replace(/\D/g, "");
   const mac = q.replace(/[^0-9a-f]/g, "");
   const tokens = q.split(/\s+/).filter(Boolean);
-  const customers = ledger.data.customers;
 
   let matches: Customer[];
   if (digits.length >= 4 && digits.length === q.replace(/[\s()+-]/g, "").length) {
@@ -265,12 +286,17 @@ export function customerText(ledger: Ledger, query: string): string {
       return tokens.every((t) => name.includes(t));
     });
   }
-  // Ativos primeiro; dentro disso, ordem alfabética.
   matches.sort((a, b) => Number(Boolean(a.canceled_at)) - Number(Boolean(b.canceled_at)) || a.name.localeCompare(b.name, "pt-BR"));
+  const exact = matches.filter((c) => normalize(c.name) === q);
+  return exact.length === 1 ? exact : matches;
+}
+
+export function customerText(ledger: Ledger, query: string): string {
+  if (normalize(query).length < 2) return "Digite o nome (ou parte dele) depois do comando. Exemplo: *!cliente joão*";
+  const matches = findCustomers(ledger.data.customers, query);
 
   if (matches.length === 0) return `🔎 Nenhum cliente encontrado para "${clean(query).slice(0, 40)}".`;
-  const exact = matches.filter((c) => normalize(c.name) === q);
-  if (matches.length === 1 || exact.length === 1) return customerCard(ledger, exact.length === 1 ? exact[0] : matches[0]);
+  if (matches.length === 1) return customerCard(ledger, matches[0]);
 
   const shown = matches.slice(0, 10).map((c) => {
     const panel = panelNameOf(ledger, c);

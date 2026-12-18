@@ -23,6 +23,15 @@ export type BotSettings = {
   digest_send_all_clear: boolean;
   /** Comandos no grupo (!ajuda, !vencendo…). Coluna da migration 20261219; ausente = desligado. */
   commands_enabled: boolean;
+  /* Migration 20261220 (atendimento). Ausentes = valores padrão abaixo. */
+  panel_alert_enabled: boolean;
+  inbox_enabled: boolean;
+  reminders_enabled: boolean;
+  reminders_hour: number;
+  reminders_daily_cap: number;
+  reminders_planned_on: string | null;
+  panel_alert_on: string | null;
+  last_tick_at: string | null;
 };
 
 export type RunOutcome = "sent" | "dry_run" | "skipped" | "failed";
@@ -34,10 +43,18 @@ const DEFAULT_SETTINGS: BotSettings = {
   digest_group_name: null,
   digest_send_all_clear: true,
   commands_enabled: false,
+  panel_alert_enabled: true,
+  inbox_enabled: false,
+  reminders_enabled: false,
+  reminders_hour: 10,
+  reminders_daily_cap: 40,
+  reminders_planned_on: null,
+  panel_alert_on: null,
+  last_tick_at: null,
 };
 
 export async function readBotSettings(supabase: SupabaseClient): Promise<BotSettings> {
-  // "*" de propósito: funciona antes e depois da migration dos comandos.
+  // "*" de propósito: funciona antes e depois das migrations do bot.
   const { data, error } = await supabase.from("bot_settings").select("*").eq("id", 1).maybeSingle();
   if (error) {
     logDbError("bot:settings", error);
@@ -45,13 +62,8 @@ export async function readBotSettings(supabase: SupabaseClient): Promise<BotSett
   }
   if (!data) return DEFAULT_SETTINGS;
   const row = data as Partial<BotSettings>;
-  return {
-    digest_enabled: row.digest_enabled ?? false,
-    digest_group_jid: row.digest_group_jid ?? null,
-    digest_group_name: row.digest_group_name ?? null,
-    digest_send_all_clear: row.digest_send_all_clear ?? true,
-    commands_enabled: row.commands_enabled ?? false,
-  };
+  const pick = <K extends keyof BotSettings>(k: K): BotSettings[K] => (row[k] ?? DEFAULT_SETTINGS[k]) as BotSettings[K];
+  return Object.fromEntries((Object.keys(DEFAULT_SETTINGS) as (keyof BotSettings)[]).map((k) => [k, pick(k)])) as BotSettings;
 }
 
 /** Monta o aviso de hoje (sem enviar). */
@@ -72,14 +84,61 @@ async function finishRun(admin: SupabaseClient, runId: string | null, result: Ru
   return result;
 }
 
+export type OutKind = "digest" | "test" | "command_reply" | "panel_alert" | "client_notice" | "client_reply" | "reminder" | "group_note";
+
+export type SendResult = RunResult & { waId?: string | null };
+
+/**
+ * Envia uma linha já registrada (status 'sending') e fecha como sent / dry_run / failed.
+ * Usado pelo envio direto e pela fila de lembretes.
+ */
+export async function deliverRow(
+  admin: SupabaseClient,
+  rowId: string,
+  to: string,
+  text: string,
+  opts: { typingMs?: number; okMessage?: string } = {},
+): Promise<SendResult> {
+  const update = (fields: Record<string, unknown>) => admin.from("whatsapp_messages").update(fields).eq("id", rowId);
+
+  if (isDryRun()) {
+    await update({ status: "dry_run", sent_at: new Date().toISOString() });
+    return { outcome: "dry_run", message: "Modo simulação: a mensagem foi montada e registrada, mas não enviada.", waId: null };
+  }
+
+  try {
+    const waId = await sendText(to, text, { typingMs: opts.typingMs });
+    await update({ status: "sent", wa_message_id: waId, sent_at: new Date().toISOString() });
+    return { outcome: "sent", message: opts.okMessage ?? "Mensagem enviada ao grupo.", waId };
+  } catch (error) {
+    const message = error instanceof EvolutionError ? error.message : "Erro inesperado ao enviar.";
+    if (!(error instanceof EvolutionError)) console.error("[bot:send]", error instanceof Error ? error.message : error);
+    await update({ status: "failed", error: message.slice(0, 300) });
+    return { outcome: "failed", message };
+  }
+}
+
 /**
  * Envia um texto e registra. A linha nasce como 'sending' (trava do dia para
  * o aviso automático) e termina como sent / dry_run / failed.
+ * `body` permite guardar uma versão resumida (ex.: aviso de cliente sem o texto dele).
  */
 export async function sendAndLog(
   admin: SupabaseClient,
-  params: { kind: "digest" | "test" | "command_reply"; jid: string; text: string; today: string; runId: string | null; sentBy: string | null },
-): Promise<RunResult> {
+  params: {
+    kind: OutKind;
+    jid: string;
+    text: string;
+    today: string;
+    runId: string | null;
+    sentBy: string | null;
+    body?: string;
+    customerId?: string | null;
+    relatedJid?: string | null;
+    typingMs?: number;
+    okMessage?: string;
+  },
+): Promise<SendResult> {
   const { data: row, error: insertError } = await admin
     .from("whatsapp_messages")
     .insert({
@@ -87,35 +146,22 @@ export async function sendAndLog(
       status: "sending",
       remote_jid: params.jid,
       reference_date: params.today,
-      body: params.text,
+      body: params.body ?? params.text,
       run_id: params.runId,
       sent_by: params.sentBy,
+      customer_id: params.customerId ?? null,
+      related_jid: params.relatedJid ?? null,
     })
     .select("id")
     .single();
   if (insertError) {
-    if (isUniqueViolation(insertError)) return { outcome: "skipped", message: "O aviso automático de hoje já foi enviado." };
+    if (isUniqueViolation(insertError)) {
+      return { outcome: "skipped", message: params.kind === "digest" ? "O aviso automático de hoje já foi enviado." : "Esta mensagem já foi enviada hoje." };
+    }
     logDbError("bot:message-insert", insertError);
     return { outcome: "failed", message: "Falha ao registrar a mensagem no banco." };
   }
-
-  const update = (fields: Record<string, unknown>) => admin.from("whatsapp_messages").update(fields).eq("id", row.id);
-
-  if (isDryRun()) {
-    await update({ status: "dry_run", sent_at: new Date().toISOString() });
-    return { outcome: "dry_run", message: "Modo simulação: a mensagem foi montada e registrada, mas não enviada." };
-  }
-
-  try {
-    const waId = await sendText(params.jid, params.text);
-    await update({ status: "sent", wa_message_id: waId, sent_at: new Date().toISOString() });
-    return { outcome: "sent", message: "Mensagem enviada ao grupo." };
-  } catch (error) {
-    const message = error instanceof EvolutionError ? error.message : "Erro inesperado ao enviar.";
-    if (!(error instanceof EvolutionError)) console.error("[bot:send]", error instanceof Error ? error.message : error);
-    await update({ status: "failed", error: message.slice(0, 300) });
-    return { outcome: "failed", message };
-  }
+  return deliverRow(admin, row.id as string, params.jid, params.text, { typingMs: params.typingMs, okMessage: params.okMessage });
 }
 
 export async function runDailyDigest({ trigger, userId = null }: { trigger: "cron" | "manual"; userId?: string | null }): Promise<RunResult> {

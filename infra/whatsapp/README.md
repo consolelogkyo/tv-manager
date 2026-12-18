@@ -163,6 +163,7 @@ Na Vercel: Project → Settings → Environment Variables. Marque **apenas
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Project Settings → API keys → service_role / secret |
 | `BOT_APP_URL` | endereço do app: link no fim do aviso e base do webhook dos comandos |
 | `WHATSAPP_WEBHOOK_SECRET` | `openssl rand -hex 32` (só para os comandos no grupo, ver `docs/whatsapp-bot/04-comandos.md`) |
+| `BOT_TICK_SECRET` | `openssl rand -hex 32` (agendador: lembretes, aviso de painel, atendimento; ver o passo 9.1) |
 
 Depois de salvar, faça um **Redeploy** da produção para as variáveis valerem.
 
@@ -176,6 +177,34 @@ Depois de salvar, faça um **Redeploy** da produção para as variáveis valerem
    4. **Mensagem de teste**;
    5. marcar **"Ligar o aviso diário automático"** → **Salvar**.
 3. A partir daí, o aviso sai todo dia entre 9h e 10h. O histórico fica na própria tela.
+
+### 9.1 Agendador (lembretes, aviso de painel, mensagens de clientes)
+
+A Vercel grátis só roda cron uma vez por dia. Para os lembretes saírem aos
+poucos e o atendimento lembrar de quem está esperando, a VM chama o app a cada
+2 minutos (ver `docs/whatsapp-bot/05-atendimento.md`). O segredo é o mesmo
+`BOT_TICK_SECRET` da Vercel; ele fica num arquivo com permissão 600 e nunca
+aparece na tela nem no histórico do terminal:
+
+```bash
+cd ~/tvm
+# Cole o valor do BOT_TICK_SECRET quando o read pedir (nada aparece na tela).
+read -rs TICK && printf '%s' "$TICK" > .tick_secret && unset TICK && chmod 600 .tick_secret
+wc -c < .tick_secret   # deve mostrar 64
+
+cat > tick.sh <<'SH'
+#!/bin/sh
+curl -fsS -m 55 -o /dev/null -X POST \
+  -H "x-tvm-tick-secret: $(cat "$HOME/tvm/.tick_secret")" \
+  https://SEU-APP.vercel.app/api/bot/tick
+SH
+chmod 700 tick.sh
+./tick.sh && echo OK          # deve imprimir OK (401 = segredo diferente da Vercel)
+( crontab -l 2>/dev/null | grep -v tvm/tick.sh; echo '*/2 * * * * $HOME/tvm/tick.sh' ) | crontab -
+```
+
+Na tela **Bot**, o card **Agendador** passa a mostrar "Agendador ok" com o
+horário da última chamada.
 
 ## 10. Desligar, parar, apagar
 

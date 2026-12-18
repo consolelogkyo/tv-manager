@@ -11,6 +11,7 @@ import "server-only";
  *   BOT_DRY_RUN         "true" = monta e registra, mas não envia (Preview / local)
  *   BOT_APP_URL         link do app no rodapé do aviso; base da URL do webhook
  *   WHATSAPP_WEBHOOK_SECRET  segredo que a Evolution manda no webhook (comandos)
+ *   BOT_TICK_SECRET     segredo que a VM manda ao chamar /api/bot/tick a cada 2 min
  */
 export type EvolutionConfig = { url: string; instance: string; apiKey: string };
 
@@ -45,5 +46,11 @@ export function getAppUrl(): string | null {
 /** Segredo do webhook (comandos no grupo). Mínimo de 32 caracteres. */
 export function getWebhookSecret(): string | null {
   const secret = process.env.WHATSAPP_WEBHOOK_SECRET?.trim();
+  return secret && secret.length >= 32 ? secret : null;
+}
+
+/** Segredo do agendador (/api/bot/tick, chamado pela VM). Mínimo de 32 caracteres. */
+export function getTickSecret(): string | null {
+  const secret = process.env.BOT_TICK_SECRET?.trim();
   return secret && secret.length >= 32 ? secret : null;
 }

@@ -18,6 +18,8 @@ import {
 } from "@/lib/bot/commands";
 import { getAppUrl, getEvolutionConfig, isDryRun } from "@/lib/bot/config";
 import { buildDigest, weekdayDayMonth } from "@/lib/bot/digest";
+import { handleDirectMessage, handleGroupReply, pendingText, previewOf, resolveText } from "@/lib/bot/inbox";
+import { renoveiReply } from "@/lib/bot/panel";
 import { readBotSettings, sendAndLog, type BotSettings } from "@/lib/bot/run";
 import { getTodayISO } from "@/lib/date";
 import { buildLedger, todayAlerts, type Ledger } from "@/lib/ledger";
@@ -26,11 +28,15 @@ import { loadLedgerData } from "@/lib/ledger-data";
 /**
  * Mensagens que a Evolution entrega pelo webhook (evento messages.upsert).
  *
+ *  - Grupo dos sócios: comandos "!" e respostas citando o aviso de um cliente.
+ *  - Conversa direta (cliente ↔ número de atendimento): vira aviso no grupo,
+ *    um por conversa (ver lib/bot/inbox.ts). Só com o atendimento ligado.
+ *
  * Regras de privacidade:
- *  - o número de atendimento recebe mensagens de clientes e de outros grupos;
- *    tudo que não for um comando "!" no grupo dos sócios é DESCARTADO aqui,
- *    sem gravar e sem registrar o conteúdo em log;
- *  - do grupo dos sócios, só o texto do comando é guardado (histórico na tela /bot).
+ *  - mensagens de OUTROS grupos, status e canais são DESCARTADAS aqui, sem
+ *    gravar e sem registrar o conteúdo em log;
+ *  - o texto do cliente nunca é gravado no banco (só vai no aviso do grupo);
+ *  - do grupo dos sócios, guardamos o texto dos comandos e das respostas.
  */
 
 export type InboundResult = { status: number; note: string };
@@ -44,32 +50,58 @@ type UpsertPayload = {
   event?: unknown;
   instance?: unknown;
   data?: {
-    key?: { remoteJid?: unknown; fromMe?: unknown; id?: unknown };
-    message?: { conversation?: unknown; extendedTextMessage?: { text?: unknown } } | null;
+    key?: { remoteJid?: unknown; remoteJidAlt?: unknown; fromMe?: unknown; id?: unknown; participant?: unknown; participantAlt?: unknown };
+    pushName?: unknown;
+    message?: (Record<string, unknown> & { conversation?: unknown; extendedTextMessage?: { text?: unknown; contextInfo?: { stanzaId?: unknown } } }) | null;
+    contextInfo?: { stanzaId?: unknown } | null;
+    messageType?: unknown;
     messageTimestamp?: unknown;
   };
 };
 
-type Candidate = { groupJid: string; messageId: string; text: string };
+export type Routed =
+  | { type: "group"; groupJid: string; messageId: string; text: string; quotedId: string | null; participant: string | null; fromMe: boolean }
+  | { type: "direct"; jid: string; phone: string | null; messageId: string; fromMe: boolean; pushName: string | null; preview: string };
 
-/** Filtros baratos, sem banco: evento, instância, grupo, texto começando com "!", idade. */
-export function pickCandidate(payload: unknown, instance: string, nowSeconds = Date.now() / 1000): Candidate | null {
+const str = (v: unknown) => (typeof v === "string" ? v : "");
+
+/** Filtros baratos, sem banco: evento, instância, idade e tipo de conversa. */
+export function routeInbound(payload: unknown, instance: string, nowSeconds = Date.now() / 1000): Routed | null {
   if (!payload || typeof payload !== "object") return null;
   const p = payload as UpsertPayload;
   if (p.event !== "messages.upsert" || p.instance !== instance) return null;
   const key = p.data?.key;
-  const groupJid = typeof key?.remoteJid === "string" ? key.remoteJid : "";
-  const messageId = typeof key?.id === "string" ? key.id : "";
-  if (!/^[0-9]+(-[0-9]+)?@g\.us$/.test(groupJid) || !messageId || messageId.length > 100) return null;
-
-  const raw = p.data?.message?.conversation ?? p.data?.message?.extendedTextMessage?.text;
-  const text = typeof raw === "string" ? raw.trim() : "";
-  if (!text.startsWith("!")) return null;
+  const remoteJid = str(key?.remoteJid);
+  const messageId = str(key?.id);
+  if (!remoteJid || !messageId || messageId.length > 100 || remoteJid.length > 80) return null;
 
   const ts = Number(p.data?.messageTimestamp);
   if (Number.isFinite(ts) && ts > 0 && nowSeconds - ts > MAX_AGE_SECONDS) return null;
 
-  return { groupJid, messageId, text };
+  const fromMe = key?.fromMe === true;
+  const message = p.data?.message ?? null;
+  const rawText = str(message?.conversation) || str(message?.extendedTextMessage?.text);
+  const text = rawText.trim();
+
+  if (/^[0-9]+(-[0-9]+)?@g\.us$/.test(remoteJid)) {
+    const quoted = str(p.data?.contextInfo?.stanzaId) || str(message?.extendedTextMessage?.contextInfo?.stanzaId);
+    const participant = str(key?.participant) || null;
+    return { type: "group", groupJid: remoteJid, messageId, text, quotedId: quoted || null, participant, fromMe };
+  }
+
+  // Conversa direta: o JID com telefone (a Evolution troca o @lid pelo número quando sabe).
+  const phoneJid = [remoteJid, str(key?.remoteJidAlt)].find((j) => j.endsWith("@s.whatsapp.net")) ?? null;
+  if (!phoneJid && !remoteJid.endsWith("@lid")) return null; // status, canais, listas de transmissão
+  const phone = phoneJid ? phoneJid.split("@")[0].replace(/\D/g, "") || null : null;
+  return {
+    type: "direct",
+    jid: phoneJid ?? remoteJid,
+    phone,
+    messageId,
+    fromMe,
+    pushName: str(p.data?.pushName).slice(0, 80) || null,
+    preview: previewOf(message, str(p.data?.messageType)),
+  };
 }
 
 async function recentCommandCount(admin: SupabaseClient): Promise<number> {
@@ -78,6 +110,7 @@ async function recentCommandCount(admin: SupabaseClient): Promise<number> {
     .from("whatsapp_messages")
     .select("id", { count: "exact", head: true })
     .eq("direction", "in")
+    .eq("kind", "command")
     .gte("created_at", since);
   if (error) logDbError("bot:inbound-rate", error);
   return count ?? 0;
@@ -104,6 +137,8 @@ async function statusText(admin: SupabaseClient, settings: BotSettings, today: s
     `Aviso diário (9h): ${settings.digest_enabled ? "ligado ▶️" : "pausado ⏸️"}`,
     `Último aviso: ${lastLine}`,
     `Comandos: ligados`,
+    `Mensagens de clientes no grupo: ${settings.inbox_enabled ? "ligado" : "desligado"}`,
+    `Lembretes para clientes: ${settings.reminders_enabled ? `ligados (a partir das ${settings.reminders_hour}h)` : "desligados"}`,
     ...(isDryRun() ? ["Modo simulação: ligado"] : []),
     "",
     `Hoje é ${weekdayDayMonth(today)}. Digite *!ajuda* para ver os comandos.`,
@@ -154,6 +189,12 @@ async function buildReply(admin: SupabaseClient, command: ParsedCommand, setting
       return customersText(await getLedger(), command.arg);
     case "caixa":
       return cashText(await getLedger());
+    case "renovei":
+      return renoveiReply(admin, await getLedger(), command.arg);
+    case "pendentes":
+      return pendingText(admin, settings);
+    case "resolvido":
+      return resolveText(admin, settings, command.arg);
   }
 }
 
@@ -161,8 +202,8 @@ export async function handleInboundMessage(payload: unknown): Promise<InboundRes
   const config = getEvolutionConfig();
   if (!config) return { status: 200, note: "not-configured" };
 
-  const candidate = pickCandidate(payload, config.instance);
-  if (!candidate) return { status: 200, note: "ignored" };
+  const routed = routeInbound(payload, config.instance);
+  if (!routed) return { status: 200, note: "ignored" };
 
   const admin = createBotAdminClient();
   let settings: BotSettings;
@@ -171,12 +212,26 @@ export async function handleInboundMessage(payload: unknown): Promise<InboundRes
   } catch {
     return { status: 500, note: "settings-error" };
   }
-  if (!settings.commands_enabled || candidate.groupJid !== settings.digest_group_jid) return { status: 200, note: "ignored" };
+  const today = getTodayISO();
+
+  if (routed.type === "direct") {
+    const note = await handleDirectMessage(admin, settings, routed, today);
+    return { status: note === "error" ? 500 : 200, note };
+  }
+
+  // Grupo: só o dos sócios, e nunca o que o próprio número de atendimento escreveu.
+  if (routed.groupJid !== settings.digest_group_jid || routed.fromMe) return { status: 200, note: "ignored" };
+
+  if (!routed.text.startsWith("!")) {
+    if (!routed.quotedId) return { status: 200, note: "ignored" };
+    const note = await handleGroupReply(admin, settings, { groupJid: routed.groupJid, messageId: routed.messageId, quotedId: routed.quotedId, text: routed.text, participant: routed.participant }, today);
+    return { status: note === "error" ? 500 : 200, note };
+  }
+  if (!settings.commands_enabled) return { status: 200, note: "ignored" };
+  const candidate = { groupJid: routed.groupJid, messageId: routed.messageId, text: routed.text };
 
   const command = parseCommand(candidate.text);
   if (!command) return { status: 200, note: "ignored" };
-
-  const today = getTodayISO();
 
   // Registro do comando = trava contra o webhook repetido (índice único em wa_message_id).
   const { error: insertError } = await admin.from("whatsapp_messages").insert({

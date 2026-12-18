@@ -7,6 +7,7 @@ import { getEvolutionConfig, type EvolutionConfig } from "@/lib/bot/config";
  *   POST /message/sendText/{instance}         { number, text }
  *   GET  /instance/connectionState/{instance} → { instance: { state } }
  *   GET  /group/fetchAllGroups/{instance}?getParticipants=false
+ *   POST /message/sendReaction/{instance}     { key, reaction }
  * Autenticação: cabeçalho `apikey` com o token da instância.
  */
 
@@ -30,6 +31,7 @@ async function call<T>(config: EvolutionConfig, method: "GET" | "POST", path: st
   }
   if (res.status === 401 || res.status === 403) throw new EvolutionError("A VM recusou a chave da instância (EVOLUTION_API_KEY).");
   if (res.status === 404) throw new EvolutionError("Instância não encontrada na Evolution (EVOLUTION_INSTANCE).");
+  if (res.status === 400) throw new EvolutionError("A Evolution recusou o envio (número sem WhatsApp ou dados inválidos).");
   if (!res.ok) throw new EvolutionError(`A Evolution respondeu com erro ${res.status}.`);
   return (await res.json()) as T;
 }
@@ -68,14 +70,32 @@ export async function fetchGroups(): Promise<WhatsAppGroup[]> {
     .sort((a, b) => a.subject.localeCompare(b.subject, "pt-BR"));
 }
 
-/** Envia um texto para um JID (grupo `…@g.us`). Devolve o ID da mensagem no WhatsApp. */
-export async function sendText(jid: string, text: string): Promise<string | null> {
+/**
+ * Envia um texto para um grupo (`…@g.us`) ou para um número (só dígitos, com DDI).
+ * `typingMs`: mostra "digitando…" antes de enviar (mensagens para clientes).
+ * Devolve o ID da mensagem no WhatsApp (usado para achar respostas citadas).
+ */
+export async function sendText(to: string, text: string, opts: { typingMs?: number } = {}): Promise<string | null> {
   const config = requireConfig();
   const data = await call<{ key?: { id?: string } }>(config, "POST", `/message/sendText/${encodeURIComponent(config.instance)}`, {
-    number: jid,
+    number: to,
     text,
+    linkPreview: false,
+    ...(opts.typingMs ? { delay: Math.min(Math.max(Math.round(opts.typingMs), 0), 8000) } : {}),
   });
   return data.key?.id ?? null;
+}
+
+export type MessageKey = { remoteJid: string; fromMe: boolean; id: string; participant?: string };
+
+/** Reage a uma mensagem (ex.: ✅ quando a resposta chegou ao cliente). Falha em silêncio. */
+export async function sendReaction(key: MessageKey, reaction: string): Promise<void> {
+  const config = requireConfig();
+  try {
+    await call(config, "POST", `/message/sendReaction/${encodeURIComponent(config.instance)}`, { key, reaction });
+  } catch (error) {
+    console.warn("[bot:reaction]", error instanceof Error ? error.message : error);
+  }
 }
 
 /** Cabeçalho que a Evolution manda em cada webhook; o app confere com WHATSAPP_WEBHOOK_SECRET. */

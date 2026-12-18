@@ -14,7 +14,7 @@ export default async function BotPage() {
   if (role !== "admin") redirect("/clientes");
   const data = await getBotPageData();
   return (
-    <Page title="Bot do WhatsApp" subtitle="Aviso diário no grupo dos sócios, todo dia às 9h">
+    <Page title="Bot do WhatsApp" subtitle="Aviso diário, comandos, mensagens de clientes e lembretes de renovação">
       <BotView data={data} />
     </Page>
   );

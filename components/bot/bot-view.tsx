@@ -15,6 +15,7 @@ import {
   type BotPageData,
   type BotRun,
 } from "@/app/actions/bot";
+import { BotFeatures, UpcomingReminders } from "@/components/bot/bot-features";
 import { CheckRow, Summary } from "@/components/forms/fields";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -43,6 +44,8 @@ const STATUS: Record<BotMessage["status"], { label: string; variant: "success" |
   dry_run: { label: "Simulação", variant: "accent" },
   failed: { label: "Falhou", variant: "danger" },
   received: { label: "Recebido", variant: "accent" },
+  queued: { label: "Na fila", variant: "warning" },
+  skipped: { label: "Cancelado", variant: "accent" },
 };
 
 const COMMANDS: [string, string][] = [
@@ -55,6 +58,9 @@ const COMMANDS: [string, string][] = [
   ["!caixa", "caixa e resultado do mês"],
   ["!status", "situação do bot"],
   ["!pausar / !retomar", "desliga ou liga o aviso das 9h"],
+  ["!renovei nome", "registra a renovação no painel (1 mês)"],
+  ["!pendentes", "clientes esperando resposta"],
+  ["!resolvido nome", "tira da lista de espera"],
   ["!ajuda", "lista dos comandos"],
 ];
 
@@ -62,6 +68,12 @@ function messageLabel(m: BotMessage): string {
   if (m.kind === "command") return "Comando recebido";
   if (m.kind === "command_reply") return "Resposta";
   if (m.kind === "test") return "Teste";
+  if (m.kind === "panel_alert") return "Aviso de painel";
+  if (m.kind === "client_notice") return "Cliente escreveu";
+  if (m.kind === "group_reply") return "Resposta do grupo";
+  if (m.kind === "client_reply") return "Enviada ao cliente";
+  if (m.kind === "reminder") return "Lembrete ao cliente";
+  if (m.kind === "group_note") return "Recado no grupo";
   return m.sent_by ? "Aviso (manual)" : "Aviso (automático)";
 }
 
@@ -276,6 +288,8 @@ export function BotView({ data }: { data: BotPageData }) {
           </CardContent>
         </Card>
 
+        <BotFeatures data={data} />
+
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
@@ -285,7 +299,8 @@ export function BotView({ data }: { data: BotPageData }) {
           <CardContent className="space-y-2 text-sm text-muted-foreground">
             <p>
               <strong className="text-foreground">Aqui no app:</strong> desmarque &quot;Ligar o aviso diário&quot; e salve. O cron continua rodando, mas não envia nada.
-              Para os comandos, clique em &quot;Desligar comandos&quot;: a Evolution para de mandar mensagens ao app.
+              Para os comandos, clique em &quot;Desligar comandos&quot;: a Evolution para de mandar mensagens ao app. Lembretes, aviso de painel e mensagens de
+              clientes têm cada um sua caixa nos cards acima.
             </p>
             <p>
               <strong className="text-foreground">No celular do número:</strong> WhatsApp → Dispositivos conectados → &quot;TV Manager (bot)&quot; → Desconectar. A partir
@@ -311,6 +326,8 @@ export function BotView({ data }: { data: BotPageData }) {
             )}
           </CardContent>
         </Card>
+
+        <UpcomingReminders data={data} />
 
         <Card>
           <CardHeader>

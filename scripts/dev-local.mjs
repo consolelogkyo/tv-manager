@@ -35,6 +35,8 @@ const env = {
   EVOLUTION_API_URL: process.env.EVOLUTION_API_URL ?? "http://127.0.0.1:9",
   EVOLUTION_INSTANCE: process.env.EVOLUTION_INSTANCE ?? "tv-manager",
   EVOLUTION_API_KEY: process.env.EVOLUTION_API_KEY ?? "local-dev-fake-instance-key",
+  // Agendador (lembretes, aviso de painel, atendimento): POST /api/bot/tick
+  BOT_TICK_SECRET: process.env.BOT_TICK_SECRET ?? "local-dev-tick-secret-000000000000000000",
 };
 console.log(`→ Supabase local: ${vars.API_URL}`);
 const child = spawn("npx", ["next", "dev", "--turbopack", "-p", process.env.PORT ?? "3000"], { env, stdio: "inherit", shell: true });

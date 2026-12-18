@@ -9,7 +9,7 @@ const PUBLIC_ROUTES = ["/login"];
  * pelo redirecionamento de login: cada uma se autentica sozinha com um segredo
  * (ex.: app/api/cron/bot/route.ts confere o CRON_SECRET).
  */
-const MACHINE_ROUTES = ["/api/cron/", "/api/whatsapp/"];
+const MACHINE_ROUTES = ["/api/cron/", "/api/whatsapp/", "/api/bot/"];
 
 /**
  * Renova a sessão do Supabase a cada requisição e aplica a proteção de rotas.

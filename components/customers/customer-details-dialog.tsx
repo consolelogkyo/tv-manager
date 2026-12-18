@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { deleteSale, deleteUsage } from "@/app/actions/finance";
 import { CancelButton } from "@/components/customers/cancel-button";
 import { CopyMacButton } from "@/components/customers/copy-mac-button";
+import { CustomerBotSection } from "@/components/customers/customer-bot-section";
 import { DeleteButton } from "@/components/customers/delete-button";
 import { RenewButton } from "@/components/customers/renew-dialog";
 import { StatusBadge } from "@/components/customers/status-badge";
@@ -139,6 +140,8 @@ export function CustomerDetailsDialog({
               </div>
             </div>
             {customer.notes && <p className="rounded-lg bg-muted/50 px-3 py-2 text-sm whitespace-pre-wrap text-muted-foreground">{customer.notes}</p>}
+
+            {isAdmin && !customer.canceled_at && <CustomerBotSection key={customer.id} customer={customer} />}
 
             {isAdmin && (
               <section className="space-y-3">
