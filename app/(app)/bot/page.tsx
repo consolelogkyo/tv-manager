@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { getBotPageData } from "@/app/actions/bot";
 import { BotView } from "@/components/bot/bot-view";
@@ -15,7 +16,9 @@ export default async function BotPage() {
   const data = await getBotPageData();
   return (
     <Page title="Bot do WhatsApp" subtitle="Aviso diário, comandos, mensagens de clientes e lembretes de renovação">
-      <BotView data={data} />
+      <Suspense>
+        <BotView data={data} />
+      </Suspense>
     </Page>
   );
 }
