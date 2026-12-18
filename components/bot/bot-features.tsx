@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { BellRing, CalendarClock, ChevronDown, Inbox, Loader2, MessageSquareText } from "lucide-react";
 import { saveBotFeatures, saveBotTemplate, type BotPageData } from "@/app/actions/bot";
+import { WhatsAppEditor } from "@/components/bot/whatsapp-editor";
 import { ChatFrame, WhatsAppBubble } from "@/components/bot/whatsapp-text";
 import { CheckRow, Summary } from "@/components/forms/fields";
 import { Badge } from "@/components/ui/badge";
@@ -12,7 +13,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
-import { Textarea } from "@/components/ui/textarea";
 import { PLACEHOLDERS, renderTemplate, sampleVars, SKIP_LABEL, TEMPLATE_LABEL, TEMPLATE_MAX, templateError, type BotTemplate } from "@/lib/bot/reminders";
 import { addDaysISO, getTodayISO } from "@/lib/date";
 import { cn } from "@/lib/utils";
@@ -245,7 +245,6 @@ export function TemplateCard({ template, hour }: { template: BotTemplate; hour: 
   const dirty = enabled !== template.enabled || offset !== template.offset_days || body !== template.body;
   const preview = useMemo(() => renderTemplate(body, sampleVars(getTodayISO(), template.key, offset)), [body, offset, template.key]);
 
-  const insert = (key: string) => setBody((b) => (b.length + key.length <= TEMPLATE_MAX ? `${b}${b.endsWith(" ") || b.endsWith("\n") || !b ? "" : " "}${key}` : b));
 
   const onSave = () =>
     startTransition(async () => {
@@ -269,51 +268,30 @@ export function TemplateCard({ template, hour }: { template: BotTemplate; hour: 
           {before ? "Sai antes do vencimento." : "Sai depois do vencimento, se o cliente ainda não renovou."} O {"{nome}"} é o primeiro nome do cadastro.
         </CardDescription>
       </CardHeader>
-      <CardContent className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_300px]">
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center gap-3">
-            <CheckRow id={`tpl-${template.key}`} checked={enabled} onChange={setEnabled}>
-              Ativa
-            </CheckRow>
-            <label className="flex items-center gap-2 text-sm">
-              <Input type="number" min={1} max={15} className="w-20" value={offset} onChange={(e) => setOffset(Math.min(15, Math.max(1, Number(e.target.value) || 1)))} />
-              {before ? "dias antes de vencer" : "dia(s) depois de vencer"}
-            </label>
-          </div>
-          <Textarea rows={8} value={body} maxLength={TEMPLATE_MAX} onChange={(e) => setBody(e.target.value)} aria-invalid={Boolean(problem)} />
-          <div className="flex flex-wrap gap-1.5">
-            {PLACEHOLDERS.map((p) => (
-              <button
-                key={p.key}
-                type="button"
-                title={p.label}
-                onClick={() => insert(p.key)}
-                className="rounded-md border border-border bg-background px-2 py-0.5 font-mono text-xs text-muted-foreground hover:text-foreground"
-              >
-                {p.key}
-              </button>
-            ))}
-            <span className="ml-auto self-center text-xs text-subtle-foreground tabular-nums">
-              {body.length}/{TEMPLATE_MAX}
-            </span>
-          </div>
-          <p className="text-xs text-subtle-foreground">
-            Formatação do WhatsApp: *negrito*, _itálico_, ~riscado~, ```monoespaçado``` e &quot;&gt; &quot; no começo da linha para citação.
-          </p>
-          {problem && <p className="text-xs text-destructive">{problem}</p>}
-          {dirty && (
-            <Button size="sm" onClick={onSave} disabled={pending || Boolean(problem)}>
-              {pending && <Loader2 className="size-3.5 animate-spin" />}
-              Salvar mensagem
-            </Button>
-          )}
+      <CardContent className="space-y-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <CheckRow id={`tpl-${template.key}`} checked={enabled} onChange={setEnabled}>
+            Ativa
+          </CheckRow>
+          <label className="flex items-center gap-2 text-sm">
+            <Input type="number" min={1} max={15} className="w-20" value={offset} onChange={(e) => setOffset(Math.min(15, Math.max(1, Number(e.target.value) || 1)))} />
+            {before ? "dias antes de vencer" : "dia(s) depois de vencer"}
+          </label>
         </div>
+        <WhatsAppEditor value={body} onChange={setBody} maxLength={TEMPLATE_MAX} rows={9} invalid={Boolean(problem)} placeholders={PLACEHOLDERS} />
+        {problem && <p className="text-xs text-destructive">{problem}</p>}
         <div className="space-y-1.5">
           <div className="text-xs font-medium text-muted-foreground">Como o cliente vê (exemplo)</div>
-          <ChatFrame title="João">
-            <WhatsAppBubble text={preview} time={hh(hour)} />
+          <ChatFrame title="João" className="[&>div:last-child]:px-4 [&>div:last-child]:py-4">
+            <WhatsAppBubble text={preview} time={hh(hour)} className="[&>div]:max-w-[min(92%,460px)]" />
           </ChatFrame>
         </div>
+        {dirty && (
+          <Button size="sm" onClick={onSave} disabled={pending || Boolean(problem)}>
+            {pending && <Loader2 className="size-3.5 animate-spin" />}
+            Salvar mensagem
+          </Button>
+        )}
       </CardContent>
     </Card>
   );
