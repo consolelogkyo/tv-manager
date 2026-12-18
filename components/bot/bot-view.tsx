@@ -3,10 +3,11 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Loader2, MessageCircle, RefreshCw, Send, ShieldAlert, Wifi } from "lucide-react";
+import { Loader2, MessageCircle, RefreshCw, Send, ShieldAlert, Terminal, Wifi } from "lucide-react";
 import {
   checkBotConnection,
   listBotGroups,
+  saveBotCommands,
   saveBotSettings,
   sendBotTest,
   sendDigestNow,
@@ -41,7 +42,28 @@ const STATUS: Record<BotMessage["status"], { label: string; variant: "success" |
   sent: { label: "Enviada", variant: "success" },
   dry_run: { label: "Simulação", variant: "accent" },
   failed: { label: "Falhou", variant: "danger" },
+  received: { label: "Recebido", variant: "accent" },
 };
+
+const COMMANDS: [string, string][] = [
+  ["!hoje", "aviso do dia, atualizado"],
+  ["!vencendo", "vencem nos próximos 7 dias (ou !vencendo 15)"],
+  ["!vencidos", "vencidos nos últimos 30 dias"],
+  ["!renovacoes", "tudo que precisa renovar"],
+  ["!cliente nome", "ficha de um cliente"],
+  ["!clientes", "resumo da carteira (!clientes todos)"],
+  ["!caixa", "caixa e resultado do mês"],
+  ["!status", "situação do bot"],
+  ["!pausar / !retomar", "desliga ou liga o aviso das 9h"],
+  ["!ajuda", "lista dos comandos"],
+];
+
+function messageLabel(m: BotMessage): string {
+  if (m.kind === "command") return "Comando recebido";
+  if (m.kind === "command_reply") return "Resposta";
+  if (m.kind === "test") return "Teste";
+  return m.sent_by ? "Aviso (manual)" : "Aviso (automático)";
+}
 
 const CONNECTION: Record<ConnectionState, { label: string; variant: "success" | "warning" | "danger" | "default" }> = {
   open: { label: "Conectado", variant: "success" },
@@ -100,6 +122,14 @@ export function BotView({ data }: { data: BotPageData }) {
         digest_group_jid: groupJid,
         digest_group_name: groupName,
       });
+      if (!result.ok) return void toast.error(result.error);
+      toast.success(result.message);
+      router.refresh();
+    });
+
+  const onToggleCommands = (next: boolean) =>
+    run("commands", async () => {
+      const result = await saveBotCommands(next);
       if (!result.ok) return void toast.error(result.error);
       toast.success(result.message);
       router.refresh();
@@ -211,12 +241,51 @@ export function BotView({ data }: { data: BotPageData }) {
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
+              <Terminal className="size-4" /> Comandos no grupo
+            </CardTitle>
+            <CardDescription>
+              Digite no grupo {data.settings.digest_group_name ? <strong>{data.settings.digest_group_name}</strong> : "dos sócios"} e o bot responde. Só funciona nesse
+              grupo; mensagens de clientes e de outros grupos são descartadas sem guardar nada.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant={data.settings.commands_enabled ? "success" : "default"}>{data.settings.commands_enabled ? "Ligados" : "Desligados"}</Badge>
+              <Button
+                size="sm"
+                variant={data.settings.commands_enabled ? "outline" : "default"}
+                onClick={() => onToggleCommands(!data.settings.commands_enabled)}
+                disabled={pending || !data.settings.digest_group_jid || (!data.dryRun && (!data.configured || data.commandsMissing.length > 0))}
+              >
+                {busy === "commands" && <Loader2 className="size-3.5 animate-spin" />}
+                {data.settings.commands_enabled ? "Desligar comandos" : "Ligar comandos"}
+              </Button>
+            </div>
+            {!data.dryRun && data.commandsMissing.length > 0 && (
+              <Summary tone="warning">Falta configurar na Vercel: {data.commandsMissing.join(" e ")}.</Summary>
+            )}
+            {!data.settings.digest_group_jid && <p className="text-xs text-muted-foreground">Escolha e salve o grupo dos sócios primeiro.</p>}
+            <ul className="grid gap-1 text-sm">
+              {COMMANDS.map(([cmd, desc]) => (
+                <li key={cmd} className="flex flex-wrap gap-x-2">
+                  <code className="font-semibold text-foreground">{cmd}</code>
+                  <span className="text-muted-foreground">{desc}</span>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
               <ShieldAlert className="size-4" /> Desligar o bot
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-2 text-sm text-muted-foreground">
             <p>
               <strong className="text-foreground">Aqui no app:</strong> desmarque &quot;Ligar o aviso diário&quot; e salve. O cron continua rodando, mas não envia nada.
+              Para os comandos, clique em &quot;Desligar comandos&quot;: a Evolution para de mandar mensagens ao app.
             </p>
             <p>
               <strong className="text-foreground">No celular do número:</strong> WhatsApp → Dispositivos conectados → &quot;TV Manager (bot)&quot; → Desconectar. A partir
@@ -267,7 +336,7 @@ export function BotView({ data }: { data: BotPageData }) {
 
         <Card>
           <CardHeader>
-            <CardTitle>Mensagens enviadas</CardTitle>
+            <CardTitle>Mensagens</CardTitle>
           </CardHeader>
           <CardContent>
             {data.messages.length === 0 ? (
@@ -278,7 +347,7 @@ export function BotView({ data }: { data: BotPageData }) {
                   <li key={m.id} className="space-y-1 py-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="w-24 shrink-0 text-muted-foreground tabular-nums">{dateTime.format(new Date(m.created_at))}</span>
-                      <Badge variant="outline">{m.kind === "test" ? "Teste" : m.sent_by ? "Aviso (manual)" : "Aviso (automático)"}</Badge>
+                      <Badge variant="outline">{messageLabel(m)}</Badge>
                       <Badge variant={STATUS[m.status].variant}>{STATUS[m.status].label}</Badge>
                     </div>
                     {m.error && <p className="text-xs text-destructive">{m.error}</p>}

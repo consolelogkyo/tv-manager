@@ -161,7 +161,8 @@ Na Vercel: Project → Settings → Environment Variables. Marque **apenas
 | `EVOLUTION_API_KEY` | o `INSTANCE_TOKEN` do passo 6 (**não** a chave global) |
 | `CRON_SECRET` | `openssl rand -hex 32` |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Project Settings → API keys → service_role / secret |
-| `BOT_APP_URL` | (opcional) endereço do app, para o link no fim do aviso |
+| `BOT_APP_URL` | endereço do app: link no fim do aviso e base do webhook dos comandos |
+| `WHATSAPP_WEBHOOK_SECRET` | `openssl rand -hex 32` (só para os comandos no grupo, ver `docs/whatsapp-bot/04-comandos.md`) |
 
 Depois de salvar, faça um **Redeploy** da produção para as variáveis valerem.
 

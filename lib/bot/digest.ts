@@ -1,6 +1,6 @@
 import { parseISO } from "date-fns";
 import { isInternalCustomer } from "@/lib/business";
-import type { TodayAlerts } from "@/lib/ledger";
+import type { CustomerAlert, TodayAlerts } from "@/lib/ledger";
 import { formatCurrency } from "@/lib/format";
 
 /**
@@ -12,17 +12,17 @@ import { formatCurrency } from "@/lib/format";
 const WEEKDAY = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 
 /** "2026-12-19" → "19/12" */
-function dayMonth(iso: string): string {
+export function dayMonth(iso: string): string {
   return `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 }
 
 /** "2026-12-19" → "sex 19/12" */
-function weekdayDayMonth(iso: string): string {
+export function weekdayDayMonth(iso: string): string {
   return `${WEEKDAY[parseISO(iso).getDay()]} ${dayMonth(iso)}`;
 }
 
 /** Dias até a data → "hoje", "amanhã", "sex 19/12", "ontem", "há 3 dias". */
-function when(days: number, iso: string): string {
+export function when(days: number, iso: string): string {
   if (days === 0) return "hoje";
   if (days === 1) return "amanhã";
   if (days === -1) return "ontem";
@@ -31,12 +31,23 @@ function when(days: number, iso: string): string {
 }
 
 /** Tira os caracteres de formatação do WhatsApp (*, _, ~, `) de textos digitados. */
-function clean(text: string): string {
+export function clean(text: string): string {
   return text.replace(/[*_~`]/g, "").replace(/\s+/g, " ").trim();
 }
 
-function plural(n: number, one: string, many: string): string {
+export function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
+}
+
+/** "• Nome · amanhã · R$ 30,00 · Painel" — linha de cliente usada no aviso e nos comandos. */
+export function customerAlertLine({ customer: c, days, panelName }: CustomerAlert): string {
+  const parts = [`• ${clean(c.name)}`, when(days, c.expires_at)];
+  if (isInternalCustomer(c)) parts.push("família");
+  else if (c.plan_value > 0) parts.push(`${formatCurrency(c.plan_value)}${c.plan_months > 1 ? ` (${c.plan_months} meses)` : ""}`);
+  if (c.is_reseller) parts.push("revendedor");
+  if (panelName) parts.push(clean(panelName));
+  if (!c.phone) parts.push("sem WhatsApp ⚠️");
+  return parts.join(" · ");
 }
 
 export type DigestOptions = {
@@ -89,15 +100,7 @@ export function buildDigest(alerts: TodayAlerts, { today, sendAllClear, appUrl }
 
     section(
       `⏰ *Vencem em até 3 dias* (${counts.expiring})`,
-      alerts.expiring.map(({ customer: c, days, panelName }) => {
-        const parts = [`• ${clean(c.name)}`, when(days, c.expires_at)];
-        if (isInternalCustomer(c)) parts.push("família");
-        else if (c.plan_value > 0) parts.push(`${formatCurrency(c.plan_value)}${c.plan_months > 1 ? ` (${c.plan_months} meses)` : ""}`);
-        if (c.is_reseller) parts.push("revendedor");
-        if (panelName) parts.push(clean(panelName));
-        if (!c.phone) parts.push("sem WhatsApp ⚠️");
-        return parts.join(" · ");
-      }),
+      alerts.expiring.map(customerAlertLine),
     );
 
     section(

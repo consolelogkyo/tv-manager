@@ -77,3 +77,42 @@ export async function sendText(jid: string, text: string): Promise<string | null
   });
   return data.key?.id ?? null;
 }
+
+/** Cabeçalho que a Evolution manda em cada webhook; o app confere com WHATSAPP_WEBHOOK_SECRET. */
+export const WEBHOOK_SECRET_HEADER = "x-tvm-webhook-secret";
+
+/**
+ * Liga ou desliga o webhook da instância (só o evento de mensagem recebida).
+ *   POST /webhook/set/{instance}  { webhook: { enabled, url, headers, events, byEvents, base64 } }
+ */
+export async function setWebhook(params: { enabled: boolean; url: string; secret: string }): Promise<void> {
+  const config = requireConfig();
+  await call(config, "POST", `/webhook/set/${encodeURIComponent(config.instance)}`, {
+    webhook: {
+      enabled: params.enabled,
+      url: params.url,
+      headers: { [WEBHOOK_SECRET_HEADER]: params.secret },
+      events: params.enabled ? ["MESSAGES_UPSERT"] : [],
+      byEvents: false,
+      base64: false,
+    },
+  });
+}
+
+/**
+ * Configurações da instância. A Evolution exige todos os campos; os outros
+ * ficam como no pareamento (não fica online, não marca lidas, não recusa ligações).
+ *   POST /settings/set/{instance}
+ */
+export async function setGroupsIgnore(groupsIgnore: boolean): Promise<void> {
+  const config = requireConfig();
+  await call(config, "POST", `/settings/set/${encodeURIComponent(config.instance)}`, {
+    rejectCall: false,
+    msgCall: "",
+    groupsIgnore,
+    alwaysOnline: false,
+    readMessages: false,
+    readStatus: false,
+    syncFullHistory: false,
+  });
+}

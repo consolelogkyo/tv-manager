@@ -5,11 +5,11 @@ import { getSupabaseEnv, sessionCookieOptions } from "@/utils/supabase/config";
 const PUBLIC_ROUTES = ["/login"];
 
 /**
- * Rotas chamadas por máquinas (Vercel Cron), sem sessão de usuário. Não passam
+ * Rotas chamadas por máquinas (Vercel Cron, webhook da Evolution), sem sessão de usuário. Não passam
  * pelo redirecionamento de login: cada uma se autentica sozinha com um segredo
  * (ex.: app/api/cron/bot/route.ts confere o CRON_SECRET).
  */
-const MACHINE_ROUTES = ["/api/cron/"];
+const MACHINE_ROUTES = ["/api/cron/", "/api/whatsapp/"];
 
 /**
  * Renova a sessão do Supabase a cada requisição e aplica a proteção de rotas.

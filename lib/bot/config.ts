@@ -9,7 +9,8 @@ import "server-only";
  *   EVOLUTION_API_KEY   token DA INSTÂNCIA (não a chave global da Evolution)
  *   CRON_SECRET         a Vercel envia no Authorization do cron
  *   BOT_DRY_RUN         "true" = monta e registra, mas não envia (Preview / local)
- *   BOT_APP_URL         opcional: link do app no rodapé do aviso
+ *   BOT_APP_URL         link do app no rodapé do aviso; base da URL do webhook
+ *   WHATSAPP_WEBHOOK_SECRET  segredo que a Evolution manda no webhook (comandos)
  */
 export type EvolutionConfig = { url: string; instance: string; apiKey: string };
 
@@ -39,4 +40,10 @@ export function isDryRun(): boolean {
 export function getAppUrl(): string | null {
   const url = process.env.BOT_APP_URL?.trim().replace(/\/+$/, "");
   return url && /^https?:\/\//.test(url) ? url : null;
+}
+
+/** Segredo do webhook (comandos no grupo). Mínimo de 32 caracteres. */
+export function getWebhookSecret(): string | null {
+  const secret = process.env.WHATSAPP_WEBHOOK_SECRET?.trim();
+  return secret && secret.length >= 32 ? secret : null;
 }

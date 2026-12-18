@@ -29,6 +29,12 @@ const env = {
   SUPABASE_SERVICE_ROLE_KEY: vars.SERVICE_ROLE_KEY,
   CRON_SECRET: process.env.CRON_SECRET ?? "local-dev-cron-secret-0000",
   BOT_DRY_RUN: "true",
+  // Comandos no grupo: segredo do webhook e instância de mentira, para testar
+  // POST /api/whatsapp/webhook localmente (com BOT_DRY_RUN nada é enviado).
+  WHATSAPP_WEBHOOK_SECRET: process.env.WHATSAPP_WEBHOOK_SECRET ?? "local-dev-webhook-secret-00000000000000",
+  EVOLUTION_API_URL: process.env.EVOLUTION_API_URL ?? "http://127.0.0.1:9",
+  EVOLUTION_INSTANCE: process.env.EVOLUTION_INSTANCE ?? "tv-manager",
+  EVOLUTION_API_KEY: process.env.EVOLUTION_API_KEY ?? "local-dev-fake-instance-key",
 };
 console.log(`→ Supabase local: ${vars.API_URL}`);
 const child = spawn("npx", ["next", "dev", "--turbopack", "-p", process.env.PORT ?? "3000"], { env, stdio: "inherit", shell: true });

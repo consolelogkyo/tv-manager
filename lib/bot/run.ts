@@ -21,24 +21,37 @@ export type BotSettings = {
   digest_group_jid: string | null;
   digest_group_name: string | null;
   digest_send_all_clear: boolean;
+  /** Comandos no grupo (!ajuda, !vencendo…). Coluna da migration 20261219; ausente = desligado. */
+  commands_enabled: boolean;
 };
 
 export type RunOutcome = "sent" | "dry_run" | "skipped" | "failed";
 export type RunResult = { outcome: RunOutcome; message: string };
 
-const DEFAULT_SETTINGS: BotSettings = { digest_enabled: false, digest_group_jid: null, digest_group_name: null, digest_send_all_clear: true };
+const DEFAULT_SETTINGS: BotSettings = {
+  digest_enabled: false,
+  digest_group_jid: null,
+  digest_group_name: null,
+  digest_send_all_clear: true,
+  commands_enabled: false,
+};
 
 export async function readBotSettings(supabase: SupabaseClient): Promise<BotSettings> {
-  const { data, error } = await supabase
-    .from("bot_settings")
-    .select("digest_enabled, digest_group_jid, digest_group_name, digest_send_all_clear")
-    .eq("id", 1)
-    .maybeSingle();
+  // "*" de propósito: funciona antes e depois da migration dos comandos.
+  const { data, error } = await supabase.from("bot_settings").select("*").eq("id", 1).maybeSingle();
   if (error) {
     logDbError("bot:settings", error);
     throw new Error("Falha ao ler as configurações do bot.");
   }
-  return data ? (data as BotSettings) : DEFAULT_SETTINGS;
+  if (!data) return DEFAULT_SETTINGS;
+  const row = data as Partial<BotSettings>;
+  return {
+    digest_enabled: row.digest_enabled ?? false,
+    digest_group_jid: row.digest_group_jid ?? null,
+    digest_group_name: row.digest_group_name ?? null,
+    digest_send_all_clear: row.digest_send_all_clear ?? true,
+    commands_enabled: row.commands_enabled ?? false,
+  };
 }
 
 /** Monta o aviso de hoje (sem enviar). */
@@ -63,9 +76,9 @@ async function finishRun(admin: SupabaseClient, runId: string | null, result: Ru
  * Envia um texto e registra. A linha nasce como 'sending' (trava do dia para
  * o aviso automático) e termina como sent / dry_run / failed.
  */
-async function sendAndLog(
+export async function sendAndLog(
   admin: SupabaseClient,
-  params: { kind: "digest" | "test"; jid: string; text: string; today: string; runId: string | null; sentBy: string | null },
+  params: { kind: "digest" | "test" | "command_reply"; jid: string; text: string; today: string; runId: string | null; sentBy: string | null },
 ): Promise<RunResult> {
   const { data: row, error: insertError } = await admin
     .from("whatsapp_messages")
